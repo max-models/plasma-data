@@ -64,6 +64,8 @@ def run() -> xr.Dataset:
 
 def test_plasma_plots_reads_the_output(tmp_path, run) -> None:
     plasma_plots = pytest.importorskip("plasma_plots")
+    if not hasattr(plasma_plots, "from_takeout"):
+        pytest.skip("plasma-plots' takeout reader is not on its devel branch yet")
     matplotlib = pytest.importorskip("matplotlib")
     matplotlib.use("Agg")
     path = takeout.write(run, tmp_path / "run.nc")
