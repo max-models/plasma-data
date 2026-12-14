@@ -1,7 +1,7 @@
-r"""The ion-acoustic wave: its kinetic dispersion relation and the mode of a run.
+r"""The ion-acoustic wave of a run: its kinetic root and the mode recorded by a run.
 
-The frequency and the damping (or growth) of the ion mode of Maxwellian electrons and
-ions are the root of
+The frequency and the damping (or growth) of the ion mode of Maxwellian electrons and ions
+are the root of
 
 .. math::
 
@@ -9,11 +9,15 @@ ions are the root of
       + \frac{T_e}{T_i}\,\frac{1 + \zeta_i Z(\zeta_i)}{k^2 \lambda_{De}^2} = 0,
     \qquad \zeta_s = \frac{\omega - k u_s}{\sqrt 2\, k v_{ts}},
 
-with :math:`Z` the plasma dispersion function and :math:`u_e` an optional electron drift
-(:func:`dielectric`, :func:`ion_acoustic_root`); :func:`measure` reads the frequency and
-the damping rate off the recorded Fourier coefficient of a run's ion mode. Frequencies
+with :math:`Z` the plasma dispersion function and :math:`u_e` an optional electron drift.
+The root is solved by :func:`plasma_plots.theory.kinetic.solve_dispersion` with the drifting
+Maxwellians of that module (:func:`ion_acoustic_root`); :func:`measure` reads the frequency
+and the damping rate off the recorded Fourier coefficient of a run's ion mode. Frequencies
 are in ``omega_pe``, wavenumbers in ``1 / lambda_De`` and speeds in electron thermal
 speeds.
+
+The kinetic theory itself lives in plasma-plots (``takeout[analysis]`` installs it); this
+module keeps the run-level pieces, so the two do not drift apart.
 """
 
 from __future__ import annotations
@@ -21,8 +25,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.optimize import root
-from scipy.special import wofz
+from plasma_plots.theory.kinetic import (
+    Maxwellian,
+    electrostatic_dielectric,
+    solve_dispersion,
+)
 
 from takeout._lazy import lazy_module
 
@@ -31,64 +38,13 @@ if TYPE_CHECKING:
 else:
     xr = lazy_module("xarray")
 
-__all__ = ["dielectric", "ion_acoustic_root", "measure", "plasma_dispersion"]
-
-
-def plasma_dispersion(z: complex | np.ndarray) -> complex | np.ndarray:
-    """Return the plasma dispersion function ``Z(z) = i sqrt(pi) w(z)``.
-
-    Parameters
-    ----------
-    z : complex or ndarray
-        The argument, ``(omega - k u) / (sqrt(2) k v_t)`` of a Maxwellian.
-
-    Returns
-    -------
-    complex or ndarray
-        ``Z(z)``, from the Faddeeva function :func:`scipy.special.wofz`.
-    """
-    return 1j * np.sqrt(np.pi) * wofz(z)
-
-
-def dielectric(
-    omega: complex,
-    k: float,
-    temperature_ratio: float,
-    mass_ratio: float,
-    drift: float = 0.0,
-) -> complex:
-    """Return the kinetic dielectric function of Maxwellian electrons and ions.
-
-    Parameters
-    ----------
-    omega : complex
-        The frequency in ``omega_pe``.
-    k : float
-        The wavenumber in ``1 / lambda_De``.
-    temperature_ratio : float
-        ``T_e / T_i``.
-    mass_ratio : float
-        ``m_i / m_e``.
-    drift : float, optional
-        The electron drift in electron thermal speeds. Default: ``0.0``.
-
-    Returns
-    -------
-    complex
-        ``1 + chi_e + chi_i``, zero on the wave's dispersion relation.
-    """
-    zeta_e = (omega - k * drift) / (np.sqrt(2.0) * k)
-    ion_thermal = np.sqrt(1.0 / (temperature_ratio * mass_ratio))
-    zeta_i = omega / (np.sqrt(2.0) * k * ion_thermal)
-    electrons = (1.0 + zeta_e * plasma_dispersion(zeta_e)) / k**2
-    ions = temperature_ratio * (1.0 + zeta_i * plasma_dispersion(zeta_i)) / k**2
-    return 1.0 + electrons + ions
+__all__ = ["ion_acoustic_root", "measure"]
 
 
 def ion_acoustic_root(
     k: float, temperature_ratio: float, mass_ratio: float, drift: float = 0.0
 ) -> complex:
-    """Return the ion-acoustic root ``omega`` [omega_pe] of :func:`dielectric` at ``k``.
+    """Return the ion-acoustic root ``omega`` [omega_pe] of the kinetic dispersion relation.
 
     Parameters
     ----------
@@ -107,16 +63,31 @@ def ion_acoustic_root(
         The root found from the fluid guess ``k c_s / sqrt(1 + k^2 lambda_De^2)``
         (``c_s`` the cold ion sound speed); its imaginary part is the damping
         rate (negative) or the growth rate.
+
+    See Also
+    --------
+    plasma_plots.theory.kinetic.ion_acoustic : The root without a drift.
+
+    Examples
+    --------
+    >>> round(ion_acoustic_root(0.1, 10.0, 1836.0).real, 5)
+    0.00218
     """
-    sound = np.sqrt(1.0 / mass_ratio)
-    guess = k * sound / np.sqrt(1.0 + k**2)
-
-    def residual(x: np.ndarray) -> list[float]:
-        value = dielectric(x[0] + 1j * x[1], k, temperature_ratio, mass_ratio, drift)
-        return [value.real, value.imag]
-
-    solution = root(residual, [guess, 0.0])
-    return complex(solution.x[0], solution.x[1])
+    species = (
+        Maxwellian(drift=drift),
+        Maxwellian.ions(mass_ratio=mass_ratio, temperature_ratio=temperature_ratio),
+    )
+    guess = k * np.sqrt(1.0 / mass_ratio) / np.sqrt(1.0 + k**2)
+    return complex(
+        solve_dispersion(
+            lambda omega, wavenumber: electrostatic_dielectric(
+                omega, wavenumber, species
+            ),
+            k,
+            guess,
+            continuation=False,
+        )
+    )
 
 
 def measure(result: xr.Dataset, start: float = 0.25) -> tuple[float, float]:
