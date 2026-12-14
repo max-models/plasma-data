@@ -1,21 +1,13 @@
-"""Tests of the ion-acoustic wave's dispersion relation and its measurement."""
+"""Tests of the ion-acoustic root and the measurement of a recorded ion mode."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 import xarray as xr
+from plasma_plots.theory.kinetic import Maxwellian, electrostatic_dielectric
 
-from takeout.analysis.ion_acoustic import (
-    dielectric,
-    ion_acoustic_root,
-    measure,
-    plasma_dispersion,
-)
-
-
-def test_the_plasma_dispersion_function_at_zero() -> None:
-    assert plasma_dispersion(0.0) == pytest.approx(1j * np.sqrt(np.pi))
+from takeout.analysis.ion_acoustic import ion_acoustic_root, measure
 
 
 def test_the_root_tends_to_the_cold_sound_wave_for_cold_ions() -> None:
@@ -26,7 +18,11 @@ def test_the_root_tends_to_the_cold_sound_wave_for_cold_ions() -> None:
         k / np.sqrt(1836.0) / np.sqrt(1 + k**2), rel=2e-3
     )
     assert -0.02 < omega.imag / omega.real < 0.0
-    assert abs(dielectric(omega, k, 1000.0, 1836.0)) < 1e-8
+    species = (
+        Maxwellian(),
+        Maxwellian.ions(mass_ratio=1836.0, temperature_ratio=1000.0),
+    )
+    assert abs(electrostatic_dielectric(omega, k, species)) < 1e-8
 
 
 def test_a_drifting_electron_population_drives_the_wave() -> None:

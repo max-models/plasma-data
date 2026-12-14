@@ -29,7 +29,8 @@ dependencies = [
   "scope-profiler>=0.8.0",
   "xarray",
 ]
-# takeout.analysis.instabilities: growth detection, Penrose and the kinetic dispersion relation
+# takeout.analysis: growth detection, Penrose, the kinetic dispersion relation and the
+# ion-acoustic root (plasma-plots holds the theory)
 optional-dependencies.analysis = [ "plasma-plots>=0.3.0" ]
 # takeout.catalog: the run table (search) and its Parquet file (build_table)
 optional-dependencies.catalog = [ "pandas", "pyarrow" ]

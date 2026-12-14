@@ -7,6 +7,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The ion-acoustic theory is plasma-plots': `takeout.analysis.ion_acoustic` keeps `measure`
+  and a thin `ion_acoustic_root` on `plasma_plots.theory.kinetic.solve_dispersion` (with the
+  drifting Maxwellians there); its own `plasma_dispersion` and `dielectric` are removed.
+  `takeout.analysis.exb` is removed: the dominant azimuthal wave is
+  `plasma_plots.analysis.dominant_mode`, and picnic wraps it for the E x B benchmarks.
+
 - `instability_report` ranks a mode that grows more than twice as fast as the dispersion
   relation of the measured populations allows after the modes the theory confirms, as it
   ranks the modes the theory calls stable: a short fit of noise at a long wavelength no
