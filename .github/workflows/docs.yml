@@ -2,7 +2,7 @@ name: Docs
 
 # The Astro + Starlight site in docs/: hand-written pages, the executed notebooks and the API
 # reference. Built on every push and pull request with the shared workflow of
-# max-models/starlight-theme; deployed to GitHub Pages from devel.
+# max-models/maxpages; deployed to GitHub Pages from devel.
 
 on:
   push:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   docs:
-    uses: max-models/starlight-theme/.github/workflows/docs.yml@v0
+    uses: max-models/maxpages/.github/workflows/docs.yml@v0
     with:
       pre-build: uv run python docs/tools/examples.py
       smoke-paths: |
