@@ -15,7 +15,7 @@ DOCS = Path(__file__).resolve().parents[1]
 
 # The MDX escaping of the theme's notebook tool (installed with the npm packages)
 sys.path.insert(
-    0, str(DOCS / "node_modules" / "@max-models" / "starlight-theme" / "tools")
+    0, str(DOCS / "node_modules" / "@max-models" / "maxpages" / "tools")
 )
 from notebooks import sanitize_markdown  # noqa: E402
 
