@@ -5,6 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `takeout.RunOutput`: the output a code's `run()` returns, read the same way from every
+  code. A subclass implements `keys` and `_read` (one product as a `DataArray` with a leading
+  `t`); the base class gives `evaluate` (records by index or nearest time, points by label or
+  linear interpolation), `scalars`, `dataset` (the run in the shared format, with
+  `format_names`, `format_units`, `attrs` and the `_format_samples` hook) and `to_netcdf`.
+  Moved out of picnic's `Output`, which subclasses it; SAPIC's output is the second subclass.
+
 ### Changed
 
 - The ion-acoustic theory is plasma-plots': `takeout.analysis.ion_acoustic` keeps `measure`
