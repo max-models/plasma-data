@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19
+
+First release.
+
 ### Added
 
 - `takeout.RunOutput`: the output a code's `run()` returns, read the same way from every
@@ -13,33 +17,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   linear interpolation), `scalars`, `dataset` (the run in the shared format, with
   `format_names`, `format_units`, `attrs` and the `_format_samples` hook) and `to_netcdf`.
   Moved out of picnic's `Output`, which subclasses it; SAPIC's output is the second subclass.
-
-### Changed
-
-- The ion-acoustic theory is plasma-plots': `takeout.analysis.ion_acoustic` keeps `measure`
-  and a thin `ion_acoustic_root` on `plasma_plots.theory.kinetic.solve_dispersion` (with the
-  drifting Maxwellians there); its own `plasma_dispersion` and `dielectric` are removed.
-  `takeout.analysis.exb` is removed: the dominant azimuthal wave is
-  `plasma_plots.analysis.dominant_mode`, and picnic wraps it for the E x B benchmarks.
-
-- `instability_report` ranks a mode that grows more than twice as fast as the dispersion
-  relation of the measured populations allows after the modes the theory confirms, as it
-  ranks the modes the theory calls stable: a short fit of noise at a long wavelength no
-  longer comes first as the fastest instability.
-
-- The beam-marker layout is version 2.0 (`max-models-beam-markers-2.0`): the `mass`
-  attribute holds one particle mass per state, in the order of `states`, so that one
-  dataset carries a positive-ion beam (H⁺, H₂⁺, H₃⁺) and the atoms it leaves.
-  `beam_markers` takes one mass for every state or a mapping of state names to masses;
-  `marker_mass` and `state_mass` read them back. Readers of version 1.0 (one mass) are
-  updated in freeofcharge, beamtracer and picnic.
-
-- `import takeout` no longer loads xarray (and pandas, some 70 MB and half a second per
-  process): its modules import it on first use (`takeout._lazy.lazy_module`), so a code
-  that never writes or reads a dataset, or an MPI rank that does not, does not pay for it.
-
-### Added
-
 - `takeout.analysis.spokes`, moved from picnic's `post_processing.spokes`: `detect_spoke`
   finds the dominant azimuthal mode of a field over time and follows its phase (spoke
   count, phase velocity, frequency, amplitude); `conditional_average` and
@@ -96,18 +73,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   DOI. The catalogue, mirror and remote default to `TAKEOUT_CATALOG`, `TAKEOUT_MIRROR` and
   `TAKEOUT_REMOTE`. The `catalog` extra (pandas, pyarrow), the `takeout runs` command and
   the "Run catalogue" example.
-
-### Fixed
-
-- `git_hash` (and so `provenance`) reports `"unknown"` for a package installed in a
-  virtual environment that a checkout ignores, instead of the checkout's commit.
-
-## [0.1.0] - 2026-11-25
-
-First release.
-
-### Added
-
 - `takeout.output`: the output format of the max-models codes (moved from picnic's
   `picnic.input_output.output_format`): the layout, `validate` and `check`, `write` and
   `read` (netCDF, checked both ways), `marker_samples`, `moment_units`, `parse_frame_axes`
@@ -119,3 +84,32 @@ First release.
 - One error class, `FormatError`, for both layouts; opt-in scope-profiler regions on the
   file input and output; the "Output format" and "Field maps" examples.
 - `AXES`, the order of the spatial dims.
+
+### Changed
+
+- The ion-acoustic theory is plasma-plots': `takeout.analysis.ion_acoustic` keeps `measure`
+  and a thin `ion_acoustic_root` on `plasma_plots.theory.kinetic.solve_dispersion` (with the
+  drifting Maxwellians there); its own `plasma_dispersion` and `dielectric` are removed.
+  `takeout.analysis.exb` is removed: the dominant azimuthal wave is
+  `plasma_plots.analysis.dominant_mode`, and picnic wraps it for the E x B benchmarks.
+
+- `instability_report` ranks a mode that grows more than twice as fast as the dispersion
+  relation of the measured populations allows after the modes the theory confirms, as it
+  ranks the modes the theory calls stable: a short fit of noise at a long wavelength no
+  longer comes first as the fastest instability.
+
+- The beam-marker layout is version 2.0 (`max-models-beam-markers-2.0`): the `mass`
+  attribute holds one particle mass per state, in the order of `states`, so that one
+  dataset carries a positive-ion beam (H⁺, H₂⁺, H₃⁺) and the atoms it leaves.
+  `beam_markers` takes one mass for every state or a mapping of state names to masses;
+  `marker_mass` and `state_mass` read them back. Readers of version 1.0 (one mass) are
+  updated in freeofcharge, beamtracer and picnic.
+
+- `import takeout` no longer loads xarray (and pandas, some 70 MB and half a second per
+  process): its modules import it on first use (`takeout._lazy.lazy_module`), so a code
+  that never writes or reads a dataset, or an MPI rank that does not, does not pay for it.
+
+### Fixed
+
+- `git_hash` (and so `provenance`) reports `"unknown"` for a package installed in a
+  virtual environment that a checkout ignores, instead of the checkout's commit.
