@@ -33,9 +33,9 @@ jobs:
         examples/analyses/index.html
         example-scripts/index.html
         example-scripts/mirror-field-map/index.html
-        api/takeout/index.html
-        api/takeout/output/index.html
-        api/takeout/field_map/index.html
-        api/takeout/analysis/instabilities/index.html
+        api/plasma_data/index.html
+        api/plasma_data/output/index.html
+        api/plasma_data/field_map/index.html
+        api/plasma_data/analysis/instabilities/index.html
         examples/field-maps/field_maps.ipynb
         example-scripts/mirror-field-map/plot-1.png

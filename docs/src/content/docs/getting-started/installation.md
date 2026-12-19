@@ -1,12 +1,12 @@
 ---
 title: Installation
-description: Create a Python environment and install takeout.
+description: Create a Python environment and install plasma-data.
 ---
 
 From PyPI:
 
 ```bash
-pip install takeout
+uv pip install plasma-data
 ```
 
 From a checkout, create and activate a Python environment (3.10 or newer):

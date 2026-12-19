@@ -1,18 +1,18 @@
 // @ts-check
 // The shared max-models docs setup (@max-models/maxpages): served at
-// https://max-models.github.io/takeout/, with math, the API reference and a link check.
+// https://max-models.github.io/plasma-data/, with math, the API reference and a link check.
 import { defineDocs } from '@max-models/maxpages';
 
 export default defineDocs({
-	repo: 'takeout',
-	title: 'takeout',
+	repo: 'plasma-data',
+	title: 'plasma-data',
 	description: 'The output format and field maps shared by the max-models codes.',
-	pythonPackage: 'takeout',
+	pythonPackage: 'plasma_data',
 	nav: [
 		{ label: 'Getting started', link: '/getting-started/installation/' },
 		{ label: 'Examples', link: '/examples/' },
 		{ label: 'Development', link: '/development/docs/' },
-		{ label: 'API', link: '/api/takeout/' },
+		{ label: 'API', link: '/api/plasma_data/' },
 	],
 	sidebar: [
 		{

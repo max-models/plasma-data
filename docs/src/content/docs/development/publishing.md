@@ -7,7 +7,7 @@ description: Publish the package to PyPI and the documentation to GitHub Pages.
 
 The `Docs` workflow builds the site on every push and pull request to `main` and `devel`. It
 executes the notebooks, generates the API reference and uploads the site. Pushes to `devel`
-also deploy it to GitHub Pages at https://max-models.github.io/takeout/.
+also deploy it to GitHub Pages at https://max-models.github.io/plasma-data/.
 
 Enable GitHub Pages once in the repository settings, with "GitHub Actions" as the source.
 
@@ -25,9 +25,9 @@ release notes, with the release date, to `CHANGELOG.md`. The package's
 
 1. Create an account on [PyPI](https://pypi.org/) and create or claim your project name.
 2. In the PyPI project settings go to "Publishing" → "Add a new publisher" and fill in:
-   - **PyPI project name**: `takeout` (or your project name)
+   - **PyPI project name**: `plasma-data` (or your project name)
    - **Owner**: your GitHub username or organization
-   - **Repository name**: `takeout`
+   - **Repository name**: `plasma-data`
    - **Workflow name**: `release.yml`
    - **Environment name**: `pypi`
 3. Optionally, in the GitHub repository settings create an environment named `pypi` whose

@@ -10,7 +10,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from takeout import FieldMap
+from plasma_data import FieldMap
 
 LENGTH, B0, RATIO = 0.1, 0.05, 3.0
 
