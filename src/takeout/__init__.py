@@ -2,6 +2,9 @@
 
 - :mod:`takeout.output`: one ``xarray.Dataset`` layout for model output (fields,
   moments, marker samples, provenance), its validator and netCDF files;
+- :mod:`takeout.run_output`: :class:`~takeout.run_output.RunOutput`, the output a code's run
+  returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
+  every code;
 - :mod:`takeout.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~takeout.field_map.FieldMap`);
 - :mod:`takeout.beam_markers`: the markers one beam code hands to the next (positions,
@@ -49,6 +52,7 @@ from takeout.output import (
     validate,
     write,
 )
+from takeout.run_output import RunOutput
 
 __all__ = [
     "AXES",
@@ -61,6 +65,7 @@ __all__ = [
     "FieldMap",
     "FormatError",
     "Placement",
+    "RunOutput",
     "beam_markers",
     "check",
     "check_beam_markers",
