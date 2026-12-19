@@ -14,33 +14,33 @@ analysis](https://github.com/max-models/plasma-data/actions/workflows/static_ana
 Gridded data that crosses between the max-models codes, as xarray
 datasets with fixed names, dims and units:
 
-- **the output format** (`plasma_data.output`): one layout for the output of
-  any model, with the grid moments of each species, the fields, marker
-  samples and the run’s provenance; a validator that lists what a
-  dataset gets wrong, and netCDF files that are checked on writing and
-  on reading;
+- **the output format** (`plasma_data.output`): one layout for the
+  output of any model, with the grid moments of each species, the
+  fields, marker samples and the run’s provenance; a validator that
+  lists what a dataset gets wrong, and netCDF files that are checked on
+  writing and on reading;
 - **field maps** (`plasma_data.field_map`): external fields on a grid
   (magnet and coil maps, fields computed offline), read, written and
   interpolated multilinearly to any position;
-- **beam markers** (`plasma_data.beam_markers`): the markers one beam code
-  hands to the next (positions, velocities, particles per second, charge
-  states, beamlets), their validator and the placement of a beamline in
-  a machine (`Placement`), which also samples a field of the machine
-  along the beamline;
-- **openPMD files** (`plasma_data.openpmd`, with the `openpmd` extra): the
-  beam markers and the marker samples as openPMD particle files for the
-  codes that read openPMD (WarpX, ImpactX’s own layout for its beam
+- **beam markers** (`plasma_data.beam_markers`): the markers one beam
+  code hands to the next (positions, velocities, particles per second,
+  charge states, beamlets), their validator and the placement of a
+  beamline in a machine (`Placement`), which also samples a field of the
+  machine along the beamline;
+- **openPMD files** (`plasma_data.openpmd`, with the `openpmd` extra):
+  the beam markers and the marker samples as openPMD particle files for
+  the codes that read openPMD (WarpX, ImpactX’s own layout for its beam
   source and monitors), and other codes’ particles read back as these
   layouts;
-- **analyses** (`plasma_data.analysis`): functions of these datasets that do
-  not need the code that ran: the detection and naming of instabilities
-  (with the `analysis` extra), the ion-acoustic dispersion relation, the
-  dominant wave of E x B runs and rotating frames;
-- **a run catalogue** (`plasma_data.catalog`, with the `catalog` extra): one
-  JSON record per simulation run in git (parameters, code commits, files
-  and checksums, key numbers), a Parquet table to search, and the run’s
-  files fetched with rclone into a local mirror and opened as datasets;
-  also on the command line, `plasma-data runs ...`.
+- **analyses** (`plasma_data.analysis`): functions of these datasets
+  that do not need the code that ran: the detection and naming of
+  instabilities (with the `analysis` extra), the ion-acoustic dispersion
+  relation, the dominant wave of E x B runs and rotating frames;
+- **a run catalogue** (`plasma_data.catalog`, with the `catalog` extra):
+  one JSON record per simulation run in git (parameters, code commits,
+  files and checksums, key numbers), a Parquet table to search, and the
+  run’s files fetched with rclone into a local mirror and opened as
+  datasets; also on the command line, `plasma-data runs ...`.
 
 picnic and beamtracer write and read these layouts, and other codes’
 readers (SAPIC’s) produce them, so plots, diagnostics and code-to-code
@@ -77,9 +77,10 @@ field_map.write("uniform.nc")
 plasma_data.FieldMap.read("uniform.nc").magnetic_field(np.array([[0.03, 0.0, 0.0]]))
 ```
 
-A run is checked against the output format with `plasma_data.validate(ds)`
-(a list of problems, empty when it follows the format), stored with
-`plasma_data.write(ds, "run.nc")` and loaded with `plasma_data.read("run.nc")`.
+A run is checked against the output format with
+`plasma_data.validate(ds)` (a list of problems, empty when it follows
+the format), stored with `plasma_data.write(ds, "run.nc")` and loaded
+with `plasma_data.read("run.nc")`.
 
 ## Development
 
