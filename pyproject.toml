@@ -3,7 +3,7 @@ build-backend = "setuptools.build_meta"
 requires = [ "setuptools", "wheel" ]
 
 [project]
-name = "takeout"
+name = "plasma-data"
 version = "0.1.0"
 description = "The output format and field maps shared by the max-models codes: xarray layouts, validators and netCDF files."
 readme = "README.md"
@@ -29,12 +29,12 @@ dependencies = [
   "scope-profiler>=0.8.0",
   "xarray",
 ]
-# takeout.analysis: growth detection, Penrose, the kinetic dispersion relation and the
+# plasma_data.analysis: growth detection, Penrose, the kinetic dispersion relation and the
 # ion-acoustic root (plasma-plots holds the theory)
 optional-dependencies.analysis = [ "plasma-plots>=0.3.0" ]
-# takeout.catalog: the run table (search) and its Parquet file (build_table)
+# plasma_data.catalog: the run table (search) and its Parquet file (build_table)
 optional-dependencies.catalog = [ "pandas", "pyarrow" ]
-# takeout.openpmd: the markers as openPMD files in HDF5
+# plasma_data.openpmd: the markers as openPMD files in HDF5
 optional-dependencies.openpmd = [ "h5py" ]
 optional-dependencies.dev = [
   "jupyterlab",
@@ -42,7 +42,7 @@ optional-dependencies.dev = [
   "pyproject-fmt",
   "pyright",
   "ruff",
-  "takeout[analysis,catalog,docs,test]",
+  "plasma-data[analysis,catalog,docs,test]",
 ]
 optional-dependencies.docs = [
   "griffe",
@@ -55,23 +55,23 @@ optional-dependencies.docs = [
   # the docs figures: interactive Plotly web figures in the site's colours
   "plasma-plots[web]>=0.2.5",
   # the "Run catalogue" example
-  "takeout[catalog]",
+  "plasma-data[catalog]",
   # the openPMD files of the "Beam markers" example
-  "takeout[openpmd]",
+  "plasma-data[openpmd]",
 ]
 optional-dependencies.test = [
-  # tests of takeout.openpmd: the reference implementation (no wheels for 3.10) and the validator
+  # tests of plasma_data.openpmd: the reference implementation (no wheels for 3.10) and the validator
   "openpmd-api; python_version>='3.11'",
   "openpmd-validator",
   "pytest",
   "pytest-cov",
-  "takeout[analysis,catalog,openpmd]",
+  "plasma-data[analysis,catalog,openpmd]",
 ]
-urls.Source = "https://github.com/max-models/takeout"
-scripts.takeout = "takeout.cli:main"
+urls.Source = "https://github.com/max-models/plasma-data"
+scripts."plasma-data" = "plasma_data.cli:main"
 
 [project.entry-points."scope_profiler.opt_in_tags"]
-takeout = "takeout"
+plasma_data = "plasma_data"
 
 [tool.setuptools]
 package-data."*" = [ "py.typed" ]
@@ -103,7 +103,7 @@ ini_options.markers = [ "convergence: an order-of-accuracy test of a method card
 
 [tool.coverage]
 run.omit = [ "*/tests/*" ]
-run.source = [ "takeout" ]
+run.source = [ "plasma_data" ]
 report.show_missing = true
 
 # PRs to devel test against the devel branches of the max-models packages (pinned in

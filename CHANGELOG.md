@@ -7,17 +7,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.1.0] - 2026-12-19
 
-First release.
+First release, as `plasma-data` (`import plasma_data`, the command `plasma-data`, the variables
+`PLASMA_DATA_*`); the package was called takeout before.
 
 ### Added
 
-- `takeout.RunOutput`: the output a code's `run()` returns, read the same way from every
+- `plasma_data.RunOutput`: the output a code's `run()` returns, read the same way from every
   code. A subclass implements `keys` and `_read` (one product as a `DataArray` with a leading
   `t`); the base class gives `evaluate` (records by index or nearest time, points by label or
   linear interpolation), `scalars`, `dataset` (the run in the shared format, with
   `format_names`, `format_units`, `attrs` and the `_format_samples` hook) and `to_netcdf`.
   Moved out of picnic's `Output`, which subclasses it; SAPIC's output is the second subclass.
-- `takeout.analysis.spokes`, moved from picnic's `post_processing.spokes`: `detect_spoke`
+- `plasma_data.analysis.spokes`, moved from picnic's `post_processing.spokes`: `detect_spoke`
   finds the dominant azimuthal mode of a field over time and follows its phase (spoke
   count, phase velocity, frequency, amplitude); `conditional_average` and
   `spoke_modulation` average any quantity over the spoke phase (modulation depth, phase
@@ -30,7 +31,7 @@ First release.
   handed to an orbit or hybrid code), in the machine frame without a placement
   (`beam_markers(frame="machine")`). The "Beam markers" example shows both.
 
-- `takeout.openpmd`: the markers as openPMD 1.1.0 files in HDF5, for the codes that read
+- `plasma_data.openpmd`: the markers as openPMD 1.1.0 files in HDF5, for the codes that read
   openPMD (ImpactX, WarpX, PIConGPU), written with h5py (the `openpmd` extra).
   `beam_markers_to_openpmd` writes beam markers as one species per charge state (named by
   its charge, the state's name in `chargeState`), the `weighting` the particles that pass
@@ -47,7 +48,7 @@ First release.
   monitor file before and after an exact drift is test data. One charge state per file:
   ImpactX gives every loaded particle the reference particle's charge over mass. A
   section of the "Beam markers" example.
-- `takeout.beam_markers`: the layout of the markers one beam code hands to the next
+- `plasma_data.beam_markers`: the layout of the markers one beam code hands to the next
   (beamtracer's and picnic's neutrals at the port, read by freeofcharge): `beam_markers`
   builds the dataset (positions, velocities, particles per second, power, charge states,
   optional beamlet indices; the particle mass and the classical or relativistic energy in
@@ -56,28 +57,28 @@ First release.
   beamline frame to a machine's and back, travels with placed markers as attributes and
   samples a field of the machine along the beamline (`field_in_beamline`, for a
   `FieldMap`). The "Beam markers" example.
-- `takeout.analysis`: the analyses of picnic's post-processing, moved here as functions of
+- `plasma_data.analysis`: the analyses of picnic's post-processing, moved here as functions of
   datasets without picnic: `instabilities` (`instability_report`, `populations` and the
   report's classes, reading an instability record), `exb` (`dominant_mode`),
   `rotating_frame` (`rotate`, `to_rotating_frame`) and `ion_acoustic`
   (`plasma_dispersion`, `dielectric`, `ion_acoustic_root` with explicit plasma
   parameters, `measure`).
-- The `analysis` extra (plasma-plots, for `takeout.analysis.instabilities`) and the
+- The `analysis` extra (plasma-plots, for `plasma_data.analysis.instabilities`) and the
   "Instabilities and waves" example.
-- `takeout.catalog`: a catalogue of simulation runs, one JSON record per run (`RunRecord`:
+- `plasma_data.catalog`: a catalogue of simulation runs, one JSON record per run (`RunRecord`:
   study, preset, parameters, code versions and commits from the files' provenance, date,
   host, command, files with sizes and SHA-256, scalars, access and DOI). `register` writes
   a run's `manifest.json` and record and uploads it; `search` and `build_table` (Parquet)
   query the records; `fetch` copies a run into a local mirror with rclone (or from a local
   directory) and checks its checksums; `open` returns its datasets; `publish` records a
-  DOI. The catalogue, mirror and remote default to `TAKEOUT_CATALOG`, `TAKEOUT_MIRROR` and
-  `TAKEOUT_REMOTE`. The `catalog` extra (pandas, pyarrow), the `takeout runs` command and
+  DOI. The catalogue, mirror and remote default to `PLASMA_DATA_CATALOG`, `PLASMA_DATA_MIRROR` and
+  `PLASMA_DATA_REMOTE`. The `catalog` extra (pandas, pyarrow), the `plasma-data runs` command and
   the "Run catalogue" example.
-- `takeout.output`: the output format of the max-models codes (moved from picnic's
+- `plasma_data.output`: the output format of the max-models codes (moved from picnic's
   `picnic.input_output.output_format`): the layout, `validate` and `check`, `write` and
   `read` (netCDF, checked both ways), `marker_samples`, `moment_units`, `parse_frame_axes`
   and `provenance`, which now takes the code first and finds its checkout itself.
-- `takeout.field_map`: field maps (`FieldMap`, `validate_field_map`, `FIELD_MAP_FORMAT`),
+- `plasma_data.field_map`: field maps (`FieldMap`, `validate_field_map`, `FIELD_MAP_FORMAT`),
   merged from picnic's `picnic.parameters.field_map` and beamtracer's copy
   `beamtracer.field_map`, with beamtracer's method card of the interpolation and its
   `points_function` and `plane_function`.
@@ -87,10 +88,10 @@ First release.
 
 ### Changed
 
-- The ion-acoustic theory is plasma-plots': `takeout.analysis.ion_acoustic` keeps `measure`
+- The ion-acoustic theory is plasma-plots': `plasma_data.analysis.ion_acoustic` keeps `measure`
   and a thin `ion_acoustic_root` on `plasma_plots.theory.kinetic.solve_dispersion` (with the
   drifting Maxwellians there); its own `plasma_dispersion` and `dielectric` are removed.
-  `takeout.analysis.exb` is removed: the dominant azimuthal wave is
+  `plasma_data.analysis.exb` is removed: the dominant azimuthal wave is
   `plasma_plots.analysis.dominant_mode`, and picnic wraps it for the E x B benchmarks.
 
 - `instability_report` ranks a mode that grows more than twice as fast as the dispersion
@@ -105,8 +106,8 @@ First release.
   `marker_mass` and `state_mass` read them back. Readers of version 1.0 (one mass) are
   updated in freeofcharge, beamtracer and picnic.
 
-- `import takeout` no longer loads xarray (and pandas, some 70 MB and half a second per
-  process): its modules import it on first use (`takeout._lazy.lazy_module`), so a code
+- `import plasma_data` no longer loads xarray (and pandas, some 70 MB and half a second per
+  process): its modules import it on first use (`plasma_data._lazy.lazy_module`), so a code
   that never writes or reads a dataset, or an MPI rank that does not, does not pay for it.
 
 ### Fixed

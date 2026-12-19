@@ -1,5 +1,5 @@
 ---
-title: takeout
+title: plasma-data
 format:
   gfm:
     toc: false
@@ -8,48 +8,48 @@ format:
 
 <!-- README.md is generated from README.qmd: edit the .qmd and run `make readme`. -->
 
-[![Tests](https://github.com/max-models/takeout/actions/workflows/test_pytest.yml/badge.svg)](https://github.com/max-models/takeout/actions/workflows/test_pytest.yml)
-[![Static analysis](https://github.com/max-models/takeout/actions/workflows/static_analysis.yml/badge.svg)](https://github.com/max-models/takeout/actions/workflows/static_analysis.yml)
-[![Docs](https://github.com/max-models/takeout/actions/workflows/docs.yml/badge.svg)](https://max-models.github.io/takeout/)
-[![codecov](https://codecov.io/gh/max-models/takeout/branch/main/graph/badge.svg)](https://codecov.io/gh/max-models/takeout)
-[![PyPI](https://img.shields.io/pypi/v/takeout)](https://pypi.org/project/takeout/)
-[![Python](https://img.shields.io/pypi/pyversions/takeout)](https://pypi.org/project/takeout/)
+[![Tests](https://github.com/max-models/plasma-data/actions/workflows/test_pytest.yml/badge.svg)](https://github.com/max-models/plasma-data/actions/workflows/test_pytest.yml)
+[![Static analysis](https://github.com/max-models/plasma-data/actions/workflows/static_analysis.yml/badge.svg)](https://github.com/max-models/plasma-data/actions/workflows/static_analysis.yml)
+[![Docs](https://github.com/max-models/plasma-data/actions/workflows/docs.yml/badge.svg)](https://max-models.github.io/plasma-data/)
+[![codecov](https://codecov.io/gh/max-models/plasma-data/branch/main/graph/badge.svg)](https://codecov.io/gh/max-models/plasma-data)
+[![PyPI](https://img.shields.io/pypi/v/plasma-data)](https://pypi.org/project/plasma-data/)
+[![Python](https://img.shields.io/pypi/pyversions/plasma-data)](https://pypi.org/project/plasma-data/)
 
 Gridded data that crosses between the max-models codes, as xarray datasets with fixed
 names, dims and units:
 
-- **the output format** (`takeout.output`): one layout for the output of any model, with
+- **the output format** (`plasma_data.output`): one layout for the output of any model, with
   the grid moments of each species, the fields, marker samples and the run's provenance; a
   validator that lists what a dataset gets wrong, and netCDF files that are checked on
   writing and on reading;
-- **field maps** (`takeout.field_map`): external fields on a grid (magnet and coil maps,
+- **field maps** (`plasma_data.field_map`): external fields on a grid (magnet and coil maps,
   fields computed offline), read, written and interpolated multilinearly to any position;
-- **beam markers** (`takeout.beam_markers`): the markers one beam code hands to the next
+- **beam markers** (`plasma_data.beam_markers`): the markers one beam code hands to the next
   (positions, velocities, particles per second, charge states, beamlets), their validator
   and the placement of a beamline in a machine (`Placement`), which also samples a field
   of the machine along the beamline;
-- **openPMD files** (`takeout.openpmd`, with the `openpmd` extra): the beam markers and
+- **openPMD files** (`plasma_data.openpmd`, with the `openpmd` extra): the beam markers and
   the marker samples as openPMD particle files for the codes that read openPMD (WarpX,
   ImpactX's own layout for its beam source and monitors), and other codes' particles read
   back as these layouts;
-- **analyses** (`takeout.analysis`): functions of these datasets that do not need the code
+- **analyses** (`plasma_data.analysis`): functions of these datasets that do not need the code
   that ran: the detection and naming of instabilities (with the `analysis` extra), the
   ion-acoustic dispersion relation, the dominant wave of E x B runs and rotating frames;
-- **a run catalogue** (`takeout.catalog`, with the `catalog` extra): one JSON record per
+- **a run catalogue** (`plasma_data.catalog`, with the `catalog` extra): one JSON record per
   simulation run in git (parameters, code commits, files and checksums, key numbers), a
   Parquet table to search, and the run's files fetched with rclone into a local mirror and
-  opened as datasets; also on the command line, `takeout runs ...`.
+  opened as datasets; also on the command line, `plasma-data runs ...`.
 
 picnic and beamtracer write and read these layouts, and other codes' readers (SAPIC's) produce
 them, so plots, diagnostics and code-to-code comparisons do not depend on which code made a
 run.
 
-Documentation: <https://max-models.github.io/takeout/>
+Documentation: <https://max-models.github.io/plasma-data/>
 
 ## Install
 
 ```bash
-pip install takeout
+uv pip install plasma-data
 ```
 
 or from a checkout, with the test, docs and development tools:
@@ -63,21 +63,21 @@ pip install -e ".[dev]"   # the same with pip
 
 ```python
 import numpy as np
-import takeout
+import plasma_data
 
-field_map = takeout.FieldMap.from_function(
+field_map = plasma_data.FieldMap.from_function(
     lambda p: np.stack([0.05 + 0 * p[:, 0], 0 * p[:, 0], 0 * p[:, 0]], axis=1),
     {"x": np.linspace(0.0, 0.1, 11)},
     kind="magnetic",
     source="uniform 50 mT",
 )
 field_map.write("uniform.nc")
-takeout.FieldMap.read("uniform.nc").magnetic_field(np.array([[0.03, 0.0, 0.0]]))
+plasma_data.FieldMap.read("uniform.nc").magnetic_field(np.array([[0.03, 0.0, 0.0]]))
 ```
 
-A run is checked against the output format with `takeout.validate(ds)` (a list of
-problems, empty when it follows the format), stored with `takeout.write(ds, "run.nc")` and
-loaded with `takeout.read("run.nc")`.
+A run is checked against the output format with `plasma_data.validate(ds)` (a list of
+problems, empty when it follows the format), stored with `plasma_data.write(ds, "run.nc")` and
+loaded with `plasma_data.read("run.nc")`.
 
 ## Development
 
@@ -104,7 +104,7 @@ Node 22 or newer.
 make docs-install     # npm packages and the Python docs extra
 make docs-notebooks   # execute tutorials/*.ipynb and convert them to pages
 make docs-examples    # run examples/*.py and publish their plots
-make docs-dev         # live preview at http://localhost:4321/takeout/
+make docs-dev         # live preview at http://localhost:4321/plasma-data/
 make docs-build       # the static site in docs/dist
 ```
 
@@ -122,4 +122,4 @@ Before merging a release to `main`, update the version in `pyproject.toml` and a
 release notes to `CHANGELOG.md`. The push to `main` creates a GitHub release with a `vX.Y.Z` tag and
 publishes the package to PyPI with trusted publishing (OIDC). The one-time PyPI and GitHub
 configuration is described in the
-[publishing tutorial](https://max-models.github.io/takeout/development/publishing/).
+[publishing tutorial](https://max-models.github.io/plasma-data/development/publishing/).
