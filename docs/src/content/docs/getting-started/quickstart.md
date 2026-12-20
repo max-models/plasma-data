@@ -38,6 +38,29 @@ dataset on the way to and from the file. The [Output format](/plasma-data/exampl
 example builds a run with two species and marker samples.
 
 
+## WarpX output
+
+WarpX writes fields and particles as openPMD diagnostics. `output_from_openpmd` reads them
+as the same output layout as the max-models codes, so plots, diagnostics and code-to-code
+comparisons use one interface; pass a WarpX field diagnostic and its particle diagnostic
+(each is a group-based or file-based HDF5 folder, a `.h5` file or a `%T` pattern; ADIOS2
+needs the `adios2` extra):
+
+```python
+import plasma_data
+from plasma_data.openpmd import output_from_openpmd
+
+run = output_from_openpmd("warpx/diag_fields", particles="warpx/diag_particles")
+assert plasma_data.validate(run) == []
+run.potential.isel(t=-1)
+```
+
+The fields keep the layout's names and units (`phi` becomes `potential`, `E` and `B` become
+`e_field_*` and `b_field_*`), the grids and particle components are mapped to the layout's
+axes (WarpX's 1D `z` to `x`, its 2D `x-z` plane to `x, y`, and its RZ `thetaMode` to the
+cylindrical layout), and the particles become the layout's marker samples with their
+species' masses and charges.
+
 ## Mapped grids
 
 Fields and markers on flux coordinates use the mapped-grid layout
