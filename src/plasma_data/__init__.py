@@ -8,6 +8,8 @@
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
   flux coordinates (``max-models-mapped-grid-1.0``), with a builder, validator and netCDF
   files;
+- :mod:`plasma_data.gvec`: GVEC's evaluation Datasets read into the mapped-grid layout
+  (:func:`~plasma_data.gvec.from_gvec`);
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
@@ -40,6 +42,7 @@ from plasma_data.beam_markers import (
     write_beam_markers,
 )
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
+from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
 from plasma_data.mapped_grid import (
     MAPPED_GRID_FORMAT,
     MAPPED_SPATIAL,
@@ -74,6 +77,7 @@ __all__ = [
     "FIELD_MAP_FORMAT",
     "FORMAT",
     "FRAMES",
+    "GVEC_DIMS",
     "PROVENANCE",
     "FieldMap",
     "FormatError",
@@ -85,6 +89,8 @@ __all__ = [
     "check",
     "check_beam_markers",
     "check_mapped_grid",
+    "from_gvec",
+    "is_gvec",
     "kinetic_energy",
     "mapped_grid",
     "mapped_marker_samples",

@@ -7,6 +7,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.gvec`: `from_gvec` converts GVEC's evaluation Datasets
+  (`state.evaluate(...)`, `evaluate_sfl(...)`) into the mapped-grid layout, with logical or
+  Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
+  `Y`, `Z`, the quadrature weights, labels from the `symbol` attributes, units on every
+  variable and the provenance attributes; `is_gvec` recognises GVEC's layout.
+
 - `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
