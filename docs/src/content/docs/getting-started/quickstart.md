@@ -76,6 +76,23 @@ order, missing or malformed `X`, `Y`, `Z`, `rho` outside `[0, 1]`, angle periods
 marker samples. The layout is documented in `plasma_data.mapped_grid` and plotted by
 `plasma-plots` (`.plasma.plot.slice(coords="physical", plane="RZ", ...)`).
 
+### GVEC equilibria
+
+GVEC's evaluation Datasets are read into the same mapped-grid layout with
+`plasma_data.from_gvec`: its `rad`, `pol`, `tor` dimensions become `rho`, `theta`,
+`zeta` (logical, Boozer or PEST angles; the original names stay in the `gvec_angle`
+attributes), `pos` becomes the coordinates `X`, `Y`, `Z`, and its weights, labels,
+units, angle periods and `nfp` follow the layout:
+
+```python
+import plasma_data
+
+ev = plasma_data.from_gvec(
+    state.evaluate("mod_B", "pos", "iota", "N_FP", rho=11, theta=32, zeta=24)
+)
+assert plasma_data.validate_mapped_grid(ev) == []
+```
+
 ## Field maps
 
 ```python
