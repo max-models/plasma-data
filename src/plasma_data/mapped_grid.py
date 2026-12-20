@@ -172,7 +172,7 @@ def _spatial_shape(
 ) -> tuple[tuple[str, ...], tuple[int, ...]]:
     """Return the spatial dims used by the variables and their shape."""
     dims = {dim for spec in variables.values() for dim in _as_variable(spec)[0]}
-    spatial = tuple(dim for dim in MAPPED_SPATIAL if dim in dims)
+    spatial = tuple(dim for dim in MAPPED_SPATIAL if dim in dims or dim in coordinates)
     missing = [dim for dim in spatial if dim not in coordinates]
     if missing:
         raise ValueError(f"no coordinate for spatial dimension(s) {missing}")
@@ -494,9 +494,6 @@ def mapped_grid(
     if not spatial and position is not None:
         raise ValueError("position is not used without spatial dims")
     used_dims = {dim for spec in variables.values() for dim in _as_variable(spec)[0]}
-    unused = [dim for dim in coords_supplied if dim not in used_dims]
-    if unused:
-        raise ValueError(f"coordinates {unused} have no dimension in the variables")
 
     coords: dict[str, Any] = {}
     data: dict[str, Any] = {}

@@ -294,14 +294,14 @@ def test_builder_checks_its_inputs() -> None:
             rho=rho,
             position=(y, y, y),
         )
-    with pytest.raises(ValueError, match="no dimension"):
-        mapped_grid(
-            {"f": (("rho",), rho, {"units": "1"})},
-            rho=rho,
-            theta=[0.0, 1.0],
-            position=(rho, rho, rho),
-            attrs=provenance("plasma-data"),
-        )
+    profile_grid = mapped_grid(
+        {"f": (("rho",), rho, {"units": "1"})},
+        rho=rho,
+        theta=[0.0, 1.0],
+        position=(np.zeros((3, 2)), np.zeros((3, 2)), np.zeros((3, 2))),
+        attrs=provenance("plasma-data"),
+    )
+    assert validate_mapped_grid(profile_grid) == []
     with pytest.raises(ValueError, match="t is required"):
         mapped_grid(
             {"f": (("t",), [1.0], {"units": "1"})},
