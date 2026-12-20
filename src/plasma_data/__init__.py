@@ -10,13 +10,16 @@
   builder, validator and netCDF files;
 - :mod:`plasma_data.struphy`: convert Struphy's xarray products to and from the mapped-grid
   layout, accepted also through :func:`from_struphy` and :func:`to_struphy`;
+- :mod:`plasma_data.gvec`: GVEC's evaluation Datasets read into the mapped-grid layout
+  (:func:`~plasma_data.gvec.from_gvec`);
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
   velocities, particles per second, charge states, beamlets) and the placement of a
   beamline in a machine (:class:`~plasma_data.beam_markers.Placement`);
 - :mod:`plasma_data.openpmd`: the beam markers and the marker samples as openPMD files, for
-  the codes that read openPMD (ImpactX, WarpX), imported as a submodule;
+  the codes that read openPMD (ImpactX, WarpX), and WarpX's openPMD diagnostics read as the
+  output layout (``output_from_openpmd``), imported as a submodule;
 - :mod:`plasma_data.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
 - :mod:`plasma_data.catalog`: a catalogue of simulation runs (records in git, files in a
@@ -42,6 +45,7 @@ from plasma_data.beam_markers import (
     write_beam_markers,
 )
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
+from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
 from plasma_data.mapped_grid import (
     MAPPED_GRID_FORMAT,
     MAPPED_LOGICAL,
@@ -78,6 +82,7 @@ __all__ = [
     "FIELD_MAP_FORMAT",
     "FORMAT",
     "FRAMES",
+    "GVEC_DIMS",
     "PROVENANCE",
     "FieldMap",
     "FormatError",
@@ -90,6 +95,8 @@ __all__ = [
     "check",
     "check_beam_markers",
     "check_mapped_grid",
+    "from_gvec",
+    "is_gvec",
     "from_struphy",
     "is_struphy",
     "kinetic_energy",

@@ -20,14 +20,35 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to Struphy's logical cube, component indices and `(t, marker)` orbit variables (scaling
   flux angles to `[0, 1]`); `is_struphy` recognises native Struphy-like arrays. Exported
   as `plasma_data.from_struphy`, `plasma_data.to_struphy` and `plasma_data.is_struphy`.
-
-### Added
+- `plasma_data.gvec`: `from_gvec` converts GVEC's evaluation Datasets
+  (`state.evaluate(...)`, `evaluate_sfl(...)`) into the mapped-grid layout, with logical or
+  Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
+  `Y`, `Z`, the quadrature weights, labels from the `symbol` attributes, units on every
+  variable and the provenance attributes; `is_gvec` recognises GVEC's layout.
 
 - `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
   and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,
   `validate_mapped_grid`, `check_mapped_grid`, `write_mapped_grid` and `read_mapped_grid`.
+- Flux-surface profiles and fast-ion distributions in the output layout (`plasma_data.output`):
+  a dimensionless `rho` in `[0, 1]` as the spatial dimension of profiles (instead of `x, y, z`,
+  with no `frame` needed), optional `energy` (eV) and `pitch` (`v_parallel/v` in `[-1, 1]`) bin
+  dimensions with `rho_edge`, `energy_edge` and `pitch_edge` coordinates, categorical
+  `source`, `component`, `reaction` and `beamlet` dimensions, the fixed units of profile
+  variables (power density, birth rate, fast-ion density, pressure and current density, shell
+  volume, ...) and the distribution variable `f` on `(rho, energy, pitch)` [1/(m^3 eV)].
+  `validate` checks the new coordinates, ranges, units and the shared spatial grid.
+
+- WarpX compatibility in `plasma_data.openpmd`: `output_from_openpmd` reads WarpX's
+  openPMD field and particle diagnostics into the shared output layout (`phi` as
+  `potential`, `E`, `B` and `j` as the layout's fields, grids and particle components
+  mapped to the layout's axes, RZ `thetaMode` fields summed at an angle, provenance,
+  masses and charges). The particle readers accept group-based and file-based HDF5 series,
+  folders and `%T` patterns, and ADIOS2 series through `openpmd-pipe` with the new
+  `adios2` extra (`openpmd-api`); they unpack AMReX's idcpu particle ids (WarpX and
+  ImpactX), so WarpX's samples keep their marker ids. `samples_from_openpmd` takes
+  `iterations=` to select a subset.
 
 ## [0.1.0] - 2026-12-19
 

@@ -16,9 +16,11 @@ datasets with fixed names, dims and units:
 
 - **the output format** (`plasma_data.output`): one layout for the
   output of any model, with the grid moments of each species, the
-  fields, marker samples and the run’s provenance; a validator that
-  lists what a dataset gets wrong, and netCDF files that are checked on
-  writing and on reading;
+  fields, marker samples and the run’s provenance; the flux-surface
+  profiles over `rho` (power and density, temperature, pressure and
+  current) and fast-ion distributions `f(rho, E, xi)` over
+  `(rho, energy, pitch)`; a validator that lists what a dataset gets
+  wrong, and netCDF files that are checked on writing and on reading;
 - **mapped grids** (`plasma_data.mapped_grid`, and `plasma_data.struphy` for Struphy):
   fields and markers on structured mapped grids in flux coordinates or Struphy’s logical
   unit cube (`eta1`, `eta2`, `eta3`), with a builder, validator and netCDF files, and
@@ -35,8 +37,11 @@ datasets with fixed names, dims and units:
 - **openPMD files** (`plasma_data.openpmd`, with the `openpmd` extra):
   the beam markers and the marker samples as openPMD particle files for
   the codes that read openPMD (WarpX, ImpactX’s own layout for its beam
-  source and monitors), and other codes’ particles read back as these
-  layouts;
+  source and monitors), other codes’ particles read back as these
+  layouts, and WarpX’s openPMD diagnostics (fields and particles,
+  group-based or file-based HDF5, ADIOS2 with the `adios2` extra) read
+  as the output layout with `output_from_openpmd`, its grids and
+  particle components mapped to the layout’s axes;
 - **analyses** (`plasma_data.analysis`): functions of these datasets
   that do not need the code that ran: the detection and naming of
   instabilities (with the `analysis` extra), the ion-acoustic dispersion
