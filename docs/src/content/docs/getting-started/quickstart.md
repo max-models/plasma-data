@@ -76,6 +76,24 @@ order, missing or malformed `X`, `Y`, `Z`, `rho` outside `[0, 1]`, angle periods
 marker samples. The layout is documented in `plasma_data.mapped_grid` and plotted by
 `plasma-plots` (`.plasma.plot.slice(coords="physical", plane="RZ", ...)`).
 
+### PolarFEEC equilibria
+
+PolarFEEC's Python wrapper evaluates equilibria and FEEC elements into Datasets with the
+logical dimensions `rho`, `theta` and `zeta`, the mapped coordinates `X`, `Y`, `Z` and
+vectors along `component`. `plasma_data.from_polarfeec` brings such a Dataset into the
+mapped-grid layout: it adds the `Conventions` attribute and `polarfeec` provenance, the
+coordinate and quantity units, the angle periods and `nfp`, and checks the result:
+
+```python
+import plasma_data
+
+ds = plasma_data.from_polarfeec(eq.evaluate(rho=11, theta=32, zeta=24))
+assert plasma_data.validate_mapped_grid(ds) == []
+plasma_data.write_mapped_grid(ds, "equilibrium.nc")
+```
+
+Datasets that already follow the mapped-grid layout come back unchanged.
+
 ## Field maps
 
 ```python

@@ -7,6 +7,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.polarfeec`: `from_polarfeec` reads PolarFEEC's evaluation Datasets
+  (`Equilibrium.evaluate(...)` and `polarfeec.evaluate(...)`) into the mapped-grid layout:
+  it adds the `Conventions` attribute and `polarfeec` provenance, units on the coordinates
+  and quantities (`B`/`mod_B` in T, `iota` dimensionless, `p` in Pa, `Phi`/`chi` in Wb),
+  the angle periods and `nfp`, and checks the result; `is_polarfeec` recognises
+  PolarFEEC's evaluation data. Datasets already in the mapped-grid layout pass through
+  unchanged.
+
 - `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
