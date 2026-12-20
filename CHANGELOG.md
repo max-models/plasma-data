@@ -7,6 +7,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.gvec`: `from_gvec` converts GVEC's evaluation Datasets
+  (`state.evaluate(...)`, `evaluate_sfl(...)`) into the mapped-grid layout, with logical or
+  Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
+  `Y`, `Z`, the quadrature weights, labels from the `symbol` attributes, units on every
+  variable and the provenance attributes; `is_gvec` recognises GVEC's layout.
+
+
 - `plasma_data.gempicx`: GEMPICX's diagnostics in the shared layouts. `read_gempicx_fields`
   reads a full-diagnostics AMReX field plotfile as a snapshot of the output layout, mapping
   `phi` to `potential`, `Ex`/`Ey`/`Ez` to `e_field_x`/`e_field_y`/`e_field_z` and
