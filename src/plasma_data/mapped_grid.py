@@ -130,9 +130,7 @@ POLOIDAL_DIMENSIONS = ("theta", "theta_P")
 
 #: The logical coordinate families, each in canonical spatial order.
 _FAMILIES = (MAPPED_SPATIAL, MAPPED_LOGICAL)
-_SPATIAL_NAMES = frozenset(
-    (*MAPPED_SPATIAL, *POLOIDAL_DIMENSIONS, *MAPPED_LOGICAL)
-)
+_SPATIAL_NAMES = frozenset((*MAPPED_SPATIAL, *POLOIDAL_DIMENSIONS, *MAPPED_LOGICAL))
 
 #: The canonical order of every grid variable's dimensions.
 _CANONICAL = (
@@ -386,6 +384,8 @@ def _validate_angles(ds: xr.Dataset) -> list[str]:
             nfp = int(raw_nfp)
     for angle in ("theta", "theta_P", "zeta"):
         if angle not in ds.coords:
+            continue
+        if angle not in ds.dims and "period" not in ds[angle].attrs:
             continue
         expected = _angle_period(angle, nfp)
         period = ds[angle].attrs.get("period")
