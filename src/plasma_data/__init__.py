@@ -22,6 +22,8 @@
 - :mod:`plasma_data.openpmd`: the beam markers and the marker samples as openPMD files, for
   the codes that read openPMD (ImpactX, WarpX), and WarpX's openPMD diagnostics read as the
   output layout (``output_from_openpmd``), imported as a submodule;
+- :mod:`plasma_data.gempicx`: GEMPICX's full-diagnostics plotfiles (fields and particles) and
+  reduced-diagnostics text files read as the output layout, with the units of its input file;
 - :mod:`plasma_data.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
 - :mod:`plasma_data.catalog`: a catalogue of simulation runs (records in git, files in a
@@ -47,6 +49,14 @@ from plasma_data.beam_markers import (
     write_beam_markers,
 )
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
+from plasma_data.gempicx import (
+    GempicxOutput,
+    GempicxUnits,
+    read_gempicx_fields,
+    read_gempicx_particles,
+    read_gempicx_reduced,
+    read_gempicx_run,
+)
 from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
 from plasma_data.mapped_grid import (
     MAPPED_GRID_FORMAT,
@@ -89,6 +99,8 @@ __all__ = [
     "PROVENANCE",
     "FieldMap",
     "FormatError",
+    "GempicxOutput",
+    "GempicxUnits",
     "MAPPED_GRID_FORMAT",
     "MAPPED_LOGICAL",
     "MAPPED_SPATIAL",
@@ -114,6 +126,10 @@ __all__ = [
     "provenance",
     "read",
     "read_beam_markers",
+    "read_gempicx_fields",
+    "read_gempicx_particles",
+    "read_gempicx_reduced",
+    "read_gempicx_run",
     "read_mapped_grid",
     "state_mass",
     "to_struphy",
