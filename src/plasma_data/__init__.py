@@ -5,6 +5,9 @@
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
+- :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
+  flux coordinates (``max-models-mapped-grid-1.0``), with a builder, validator and netCDF
+  files;
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
@@ -37,6 +40,16 @@ from plasma_data.beam_markers import (
     write_beam_markers,
 )
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
+from plasma_data.mapped_grid import (
+    MAPPED_GRID_FORMAT,
+    MAPPED_SPATIAL,
+    check_mapped_grid,
+    mapped_grid,
+    mapped_marker_samples,
+    read_mapped_grid,
+    validate_mapped_grid,
+    write_mapped_grid,
+)
 from plasma_data.output import (
     AXES,
     FORMAT,
@@ -64,12 +77,17 @@ __all__ = [
     "PROVENANCE",
     "FieldMap",
     "FormatError",
+    "MAPPED_GRID_FORMAT",
+    "MAPPED_SPATIAL",
     "Placement",
     "RunOutput",
     "beam_markers",
     "check",
     "check_beam_markers",
+    "check_mapped_grid",
     "kinetic_energy",
+    "mapped_grid",
+    "mapped_marker_samples",
     "marker_mass",
     "marker_samples",
     "moment_units",
@@ -77,12 +95,15 @@ __all__ = [
     "provenance",
     "read",
     "read_beam_markers",
+    "read_mapped_grid",
     "state_mass",
     "validate",
     "validate_beam_markers",
     "validate_field_map",
+    "validate_mapped_grid",
     "write",
     "write_beam_markers",
+    "write_mapped_grid",
 ]
 
 try:
