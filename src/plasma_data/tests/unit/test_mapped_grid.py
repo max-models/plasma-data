@@ -240,6 +240,9 @@ def test_more_structure_problems() -> None:
     markers["sample_vx"] = markers["sample_vx"].assign_attrs(units="m")
     assert any("sample_vx: units" in p for p in validate_mapped_grid(markers))
     markers = ds.copy()
+    markers["sample_vx"] = markers["sample_vx"].assign_attrs(units="1")
+    assert validate_mapped_grid(markers) == []
+    markers = ds.copy()
     markers["sample_extra"] = ("sample", np.zeros(ds.sizes["sample"]), {"units": "1"})
     assert any(
         "not a valid marker sample variable" in p for p in validate_mapped_grid(markers)

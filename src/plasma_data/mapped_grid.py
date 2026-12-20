@@ -214,13 +214,16 @@ def _validate_markers(ds: xr.Dataset) -> list[str]:
             problems.append(f"{name}: not a valid marker sample variable")
             continue
         expected_units = _SAMPLE_UNITS.get(name)
+        units = variable.attrs.get("units")
         if expected_units is None:
             problems.append(f"{name}: not a valid marker sample variable")
-        elif variable.attrs.get("units") != expected_units:
-            problems.append(
-                f"{name}: units {variable.attrs.get('units')!r}, "
-                f"expected {expected_units!r}"
-            )
+        elif name.startswith("sample_v") and name[8:] in ("x", "y", "z"):
+            if units not in ("m/s", "1"):
+                problems.append(
+                    f"{name}: units {units!r}, expected 'm/s' or '1' for code units"
+                )
+        elif units != expected_units:
+            problems.append(f"{name}: units {units!r}, expected {expected_units!r}")
         if "sample" not in variable.dims:
             problems.append(f"{name}: dims {variable.dims} miss 'sample'")
         problems.extend(_sample_dims(ds, name, variable))
