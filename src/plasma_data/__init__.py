@@ -10,6 +10,8 @@
   files;
 - :mod:`plasma_data.gvec`: GVEC's evaluation Datasets read into the mapped-grid layout
   (:func:`~plasma_data.gvec.from_gvec`);
+- :mod:`plasma_data.polarfeec`: PolarFEEC's evaluation Datasets read into the mapped-grid
+  layout (:func:`~plasma_data.polarfeec.from_polarfeec`);
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
@@ -79,6 +81,7 @@ from plasma_data.output import (
     validate,
     write,
 )
+from plasma_data.polarfeec import from_polarfeec, is_polarfeec
 from plasma_data.run_output import RunOutput
 
 __all__ = [
@@ -103,7 +106,9 @@ __all__ = [
     "check_beam_markers",
     "check_mapped_grid",
     "from_gvec",
+    "from_polarfeec",
     "is_gvec",
+    "is_polarfeec",
     "kinetic_energy",
     "mapped_grid",
     "mapped_marker_samples",

@@ -238,3 +238,115 @@ def test_marker_samples_pad_and_drop() -> None:
     no_ids = marker_samples(None, [[0.1, 0.2]], [[1.0, 2.0]], [3.0, 4.0], 1)
     assert "sample_id" not in no_ids and no_ids.sizes["sample"] == 1
     assert no_ids["sample_weight"].values.tolist() == [3.0]
+
+
+def _profile() -> xr.Dataset:
+    rho = np.linspace(0.05, 0.95, 4)
+    watts = np.ones(4)
+    return xr.Dataset(
+        {
+            "power_density": ("rho", watts, {"units": "W/m^3"}),
+            "fast_ion_density": ("rho", watts, {"units": "1/m^3"}),
+            "fast_ion_pressure": ("rho", watts, {"units": "Pa"}),
+            "fast_ion_current_density": ("rho", watts, {"units": "A/m^2"}),
+            "current_density": ("rho", watts, {"units": "A/m^2"}),
+            "volume": ("rho", watts, {"units": "m^3"}),
+        },
+        coords={
+            "rho": (
+                "rho",
+                rho,
+                {"units": "1", "radial_coordinate": "poloidal"},
+            )
+        },
+        attrs={
+            "Conventions": FORMAT,
+            "radial_coordinate": "poloidal",
+            **provenance("plasma-data", parameters="a: 1"),
+        },
+    )
+
+
+def _distribution() -> xr.Dataset:
+    rho = np.linspace(0.05, 0.95, 4)
+    energy = np.array([10.0, 30.0, 60.0])
+    pitch = np.linspace(-0.75, 0.75, 4)
+    return xr.Dataset(
+        {
+            "f": (
+                ("rho", "energy", "pitch"),
+                np.ones((4, 3, 4)),
+                {"units": "1/(m^3 eV)"},
+            ),
+            "volume": ("rho", np.ones(4), {"units": "m^3"}),
+        },
+        coords={
+            "rho": ("rho", rho, {"units": "1"}),
+            "energy": ("energy", energy, {"units": "eV"}),
+            "pitch": ("pitch", pitch, {"units": "1"}),
+            "rho_edge": ("rho_edge", np.linspace(0.0, 1.0, 5), {"units": "1"}),
+            "energy_edge": (
+                "energy_edge",
+                np.array([0.0, 20.0, 40.0, 80.0]),
+                {"units": "eV"},
+            ),
+            "pitch_edge": (
+                "pitch_edge",
+                np.linspace(-1.0, 1.0, 5),
+                {"units": "1"},
+            ),
+        },
+        attrs={
+            "Conventions": FORMAT,
+            "radial_coordinate": "toroidal",
+            **provenance("plasma-data", parameters="a: 1"),
+        },
+    )
+
+
+def test_flux_surface_profiles_need_no_frame(tmp_path: Path) -> None:
+    profile = _profile()
+    assert validate(profile) == []
+    assert "frame" not in profile.attrs
+    path = write(profile, tmp_path / "profile.nc")
+    back = read(path)
+    xr.testing.assert_allclose(back, profile)
+    assert back.rho.attrs["radial_coordinate"] == "poloidal"
+
+
+def test_flux_surface_profiles_report_problems() -> None:
+    bad = _profile()
+    bad["power_density"] = bad["power_density"].assign_attrs(units="W")
+    bad = bad.assign_coords(rho=bad["rho"] * 2.0)
+    bad.attrs = {**bad.attrs, "frame": "polar"}
+    bad["mixed"] = ("x", np.zeros(2), {"units": "1"})
+    text = "\n".join(validate(bad))
+    for expected in (
+        "power_density: units 'W'",
+        "coordinate 'rho' is outside [0, 1]",
+        "frame is 'polar'",
+        "mix 'rho'",
+        "dimension 'x' has no coordinate",
+    ):
+        assert expected in text, expected
+
+
+def test_distribution_layout_checks_dims_units_and_ranges() -> None:
+    distribution = _distribution()
+    assert validate(distribution) == []
+    bad = _distribution()
+    bad["f"] = bad["f"].transpose("energy", "rho", "pitch")
+    bad = bad.assign_coords(pitch=bad["pitch"] * 2.0)
+    bad["f"] = bad["f"].assign_attrs(units="1/m^3")
+    bad = bad.assign_coords(energy=bad["energy"].assign_attrs(units="keV"))
+    text = "\n".join(validate(bad))
+    for expected in (
+        "f: dims",
+        "(rho, energy, pitch)",
+        "f: units '1/m^3'",
+        "coordinate 'pitch' is outside [-1, 1]",
+        "coordinate 'energy' has units 'keV'",
+    ):
+        assert expected in text, expected
+    with pytest.raises(FormatError, match="output format"):
+        check(bad)

@@ -12,8 +12,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
   `Y`, `Z`, the quadrature weights, labels from the `symbol` attributes, units on every
   variable and the provenance attributes; `is_gvec` recognises GVEC's layout.
-
-
+- `plasma_data.polarfeec`: `from_polarfeec` reads PolarFEEC's evaluation Datasets
+  (`Equilibrium.evaluate(...)` and `polarfeec.evaluate(...)`) into the mapped-grid layout:
+  it adds the `Conventions` attribute and `polarfeec` provenance, units on the coordinates
+  and quantities (`B`/`mod_B` in T, `iota` dimensionless, `p` in Pa, `Phi`/`chi` in Wb),
+  the angle periods and `nfp`, and checks the result; `is_polarfeec` recognises
+  PolarFEEC's evaluation data. Datasets already in the mapped-grid layout pass through
+  unchanged.
 - `plasma_data.gempicx`: GEMPICX's diagnostics in the shared layouts. `read_gempicx_fields`
   reads a full-diagnostics AMReX field plotfile as a snapshot of the output layout, mapping
   `phi` to `potential`, `Ex`/`Ey`/`Ez` to `e_field_x`/`e_field_y`/`e_field_z` and
@@ -31,6 +36,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
   and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,
   `validate_mapped_grid`, `check_mapped_grid`, `write_mapped_grid` and `read_mapped_grid`.
+- Flux-surface profiles and fast-ion distributions in the output layout (`plasma_data.output`):
+  a dimensionless `rho` in `[0, 1]` as the spatial dimension of profiles (instead of `x, y, z`,
+  with no `frame` needed), optional `energy` (eV) and `pitch` (`v_parallel/v` in `[-1, 1]`) bin
+  dimensions with `rho_edge`, `energy_edge` and `pitch_edge` coordinates, categorical
+  `source`, `component`, `reaction` and `beamlet` dimensions, the fixed units of profile
+  variables (power density, birth rate, fast-ion density, pressure and current density, shell
+  volume, ...) and the distribution variable `f` on `(rho, energy, pitch)` [1/(m^3 eV)].
+  `validate` checks the new coordinates, ranges, units and the shared spatial grid.
 
 - WarpX compatibility in `plasma_data.openpmd`: `output_from_openpmd` reads WarpX's
   openPMD field and particle diagnostics into the shared output layout (`phi` as

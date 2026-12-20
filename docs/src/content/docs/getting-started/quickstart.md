@@ -37,6 +37,13 @@ format), `check` raises a `FormatError` listing them, and `write` and `read` che
 dataset on the way to and from the file. The [Output format](/plasma-data/examples/output-format/)
 example builds a run with two species and marker samples.
 
+Flux-surface profiles use the same layout with `rho` alone as their spatial dimension
+(`[0, 1]`, dimensionless, and no `frame` needed) and their shell `volume` [m^3] so totals can
+be checked. Fast-ion distributions are written on `(rho, energy, pitch)`: the variable `f` in
+`1/(m^3 eV)` with optional `rho_edge`, `energy_edge` and `pitch_edge` coordinates. The units
+of the profile variables (`power_density` in `W/m^3`, `fast_ion_density` in `1/m^3`,
+`fast_ion_pressure` in `Pa`, `current_density` in `A/m^2`, ...) are checked by `validate`.
+
 
 ## WarpX output
 
@@ -115,6 +122,24 @@ ev = plasma_data.from_gvec(
 )
 assert plasma_data.validate_mapped_grid(ev) == []
 ```
+
+### PolarFEEC equilibria
+
+PolarFEEC's Python wrapper evaluates equilibria and FEEC elements into Datasets with the
+logical dimensions `rho`, `theta` and `zeta`, the mapped coordinates `X`, `Y`, `Z` and
+vectors along `component`. `plasma_data.from_polarfeec` brings such a Dataset into the
+mapped-grid layout: it adds the `Conventions` attribute and `polarfeec` provenance, the
+coordinate and quantity units, the angle periods and `nfp`, and checks the result:
+
+```python
+import plasma_data
+
+ds = plasma_data.from_polarfeec(eq.evaluate(rho=11, theta=32, zeta=24))
+assert plasma_data.validate_mapped_grid(ds) == []
+plasma_data.write_mapped_grid(ds, "equilibrium.nc")
+```
+
+Datasets that already follow the mapped-grid layout come back unchanged.
 
 ## Field maps
 
