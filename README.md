@@ -21,10 +21,11 @@ datasets with fixed names, dims and units:
   current) and fast-ion distributions `f(rho, E, xi)` over
   `(rho, energy, pitch)`; a validator that lists what a dataset gets
   wrong, and netCDF files that are checked on writing and on reading;
-- **mapped grids** (`plasma_data.mapped_grid`, and `plasma_data.struphy` for Struphy):
-  fields and markers on structured mapped grids in flux coordinates or Struphy’s logical
-  unit cube (`eta1`, `eta2`, `eta3`), with a builder, validator and netCDF files, and
-  conversion of Struphy’s xarray products to and from the layout (`from_struphy`,
+- **mapped grids** (`plasma_data.mapped_grid`, and `plasma_data.struphy`
+  for Struphy): fields and markers on structured mapped grids in flux
+  coordinates or Struphy’s logical unit cube (`eta1`, `eta2`, `eta3`),
+  with a builder, validator and netCDF files, and conversion of
+  Struphy’s xarray products to and from the layout (`from_struphy`,
   `to_struphy`);
 - **field maps** (`plasma_data.field_map`): external fields on a grid
   (magnet and coil maps, fields computed offline), read, written and

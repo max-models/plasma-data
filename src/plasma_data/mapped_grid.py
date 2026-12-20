@@ -630,14 +630,15 @@ def mapped_grid(
         coords["species"] = ("species", [str(value) for value in species])
     if "component" in used_dims:
         raw = list(component)
+        component_values: list[Any]
         if all(
             isinstance(value, (int, np.integer)) and not isinstance(value, bool)
             for value in raw
         ):
-            values: list[Any] = [int(value) for value in raw]
+            component_values = [int(value) for value in raw]
         else:
-            values = [str(value) for value in raw]
-        coords["component"] = ("component", values)
+            component_values = [str(value) for value in raw]
+        coords["component"] = ("component", component_values)
 
     for dim, values in coords_supplied.items():
         defaults: dict[str, Any] = {

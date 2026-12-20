@@ -863,7 +863,7 @@ def to_struphy(ds: xr.Dataset | xr.DataArray) -> xr.Dataset:
     """
     if _is_dataarray(ds):
         ds = ds.to_dataset(name=str(ds.name or "value"))
-    if not _is_dataset(ds):
+    if not isinstance(ds, xr.Dataset):
         raise TypeError(f"expected an xarray.Dataset, got {type(ds).__name__}")
     check_mapped_grid(ds, require_provenance=False)
     dim_names = {str(dim) for dim in ds.dims}

@@ -123,7 +123,7 @@ ev = plasma_data.from_gvec(
 assert plasma_data.validate_mapped_grid(ev) == []
 ```
 
-## Struphy products
+### Struphy products
 
 The mapped-grid layout also accepts Struphy's logical unit-cube dimensions `eta1`,
 `eta2`, `eta3` in `[0, 1]`, integer component indices `0, 1, 2` and marker positions
@@ -143,6 +143,24 @@ back = to_struphy(ds)  # eta1, eta2, eta3, component 0..2, Struphy orbit dataset
 an `Output`-like object; `to_struphy` returns Struphy's conventions (flux angles are
 scaled to `[0, 1]`). Variables without `units` metadata get dimensionless code units
 `"1"`.
+
+### PolarFEEC equilibria
+
+PolarFEEC's Python wrapper evaluates equilibria and FEEC elements into Datasets with the
+logical dimensions `rho`, `theta` and `zeta`, the mapped coordinates `X`, `Y`, `Z` and
+vectors along `component`. `plasma_data.from_polarfeec` brings such a Dataset into the
+mapped-grid layout: it adds the `Conventions` attribute and `polarfeec` provenance, the
+coordinate and quantity units, the angle periods and `nfp`, and checks the result:
+
+```python
+import plasma_data
+
+ds = plasma_data.from_polarfeec(eq.evaluate(rho=11, theta=32, zeta=24))
+assert plasma_data.validate_mapped_grid(ds) == []
+plasma_data.write_mapped_grid(ds, "equilibrium.nc")
+```
+
+Datasets that already follow the mapped-grid layout come back unchanged.
 
 ## Field maps
 
