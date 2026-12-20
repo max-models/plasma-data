@@ -19,6 +19,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the angle periods and `nfp`, and checks the result; `is_polarfeec` recognises
   PolarFEEC's evaluation data. Datasets already in the mapped-grid layout pass through
   unchanged.
+- `plasma_data.output` knows `charge_density` (C/m^3) on `(t, species, x, y, z)` (the
+  non-spatial dims optional), beamtracer's beam charge density.
+- `plasma_data.RunOutput` reads steady runs whose products have no `t` dimension, such as
+  beamtracer's `BeamOptics`: `evaluate` refuses `t` on them, `scalars` returns the products
+  with dims `()` or `("t",)`, and `dataset` and `to_netcdf` write the steady grid products
+  without `t`.
 - `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
@@ -42,6 +48,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `adios2` extra (`openpmd-api`); they unpack AMReX's idcpu particle ids (WarpX and
   ImpactX), so WarpX's samples keep their marker ids. `samples_from_openpmd` takes
   `iterations=` to select a subset.
+
+### Fixed
+
+- `RunOutput.dataset` leaves out products with dims outside `(t, species, x, y, z)` also
+  when they have no leading `t` (steady products used to slip through the check).
 
 ## [0.1.0] - 2026-12-19
 

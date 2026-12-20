@@ -1,15 +1,19 @@
 """The output of a run, read the same way from every code: :class:`RunOutput`.
 
 A code's ``run()`` returns a subclass that knows where its products are (files on disk, an
-in-memory store, the arrays of a running engine) and reads one as an ``xarray.DataArray``;
+in-memory store, the arrays of a steady model) and reads one as an ``xarray.DataArray``;
 this base class gives every code the same reading interface on top::
 
     out = sim.run()
     out.keys()                          # the products
     phi = out.evaluate("potential", t=-1, x=0.5)
-    out.scalars                         # every scalar time series
+    out.scalars                         # every scalar product
     ds = out.dataset()                  # the run in the shared output format
     out.to_netcdf("run.nc")
+
+Products of a time-dependent run have a leading ``t`` dimension; the products of a steady
+run (beamtracer's ``BeamOptics``) have none. Both work with :meth:`evaluate`, :meth:`dataset`
+and :meth:`to_netcdf`; the grid products of a steady run become variables without ``t``.
 
 A subclass implements :meth:`~RunOutput.keys` and :meth:`~RunOutput._read`, and may override
 :attr:`~RunOutput.attrs` (frame, species, masses, charges, provenance), the renames
@@ -39,10 +43,10 @@ FORMAT_DIMS = ("species", *AXES, "rho", "energy", "pitch")
 
 
 class RunOutput(ABC):
-    """The products of a run, each a time series with a leading ``t`` dimension.
+    """The products of a run, a time series with a leading ``t`` dimension or steady.
 
     Subclasses implement :meth:`keys` and :meth:`_read`; everything else works on the arrays
-    those return.
+    those return, whether time-dependent or not.
     """
 
     #: the products whose names differ in the shared output format (``number_density`` ->
@@ -53,11 +57,11 @@ class RunOutput(ABC):
 
     @abstractmethod
     def keys(self) -> tuple[str, ...]:
-        """Return the names of the time-series products, sorted."""
+        """Return the names of the products, sorted."""
 
     @abstractmethod
     def _read(self, name: str) -> xr.DataArray:
-        """Return the whole product ``name``: dims ``("t", ...)``, ``units`` in its attrs.
+        """Return the whole product ``name``: dims ``("t", ...)`` or steady, ``units`` in attrs.
 
         Raises ``KeyError`` for an unknown name.
         """
@@ -90,6 +94,8 @@ class RunOutput(ABC):
     ) -> xr.DataArray:
         """Select records by ``t`` and points along the other dims."""
         if t is not None:
+            if "t" not in array.dims:
+                raise ValueError(f"{name!r} is steady and has no 't' dimension")
             if isinstance(t, (bool, np.bool_)):
                 raise TypeError("t must be an index, a slice, a list or a time")
             if isinstance(t, (int, np.integer, slice)):
@@ -134,18 +140,19 @@ class RunOutput(ABC):
 
         ``t`` selects records: an integer, a slice or a list of integers by
         position (``t=-1`` is the last record and drops the ``t`` dim), a float
-        by the nearest recorded time. Other keyword arguments select along the
-        product's other dims: a label (``species="electrons"``) is selected
-        exactly, numbers on a coordinate axis (``x=0.5``, ``x=np.linspace(...)``)
-        are interpolated linearly.
+        by the nearest recorded time; a steady product has no ``t`` and refuses
+        it. Other keyword arguments select along the product's other dims: a
+        label (``species="electrons"``) is selected exactly, numbers on a
+        coordinate axis (``x=0.5``, ``x=np.linspace(...)``) are interpolated
+        linearly.
         """
         return self._select(self._read(name), name, t, coordinates)
 
     @property
     def scalars(self) -> xr.Dataset:
-        """Return every scalar time series (dims ``("t",)`` only) as one Dataset."""
+        """Return every scalar product (dims ``("t",)`` or none) as one Dataset."""
         arrays = [self._read(name) for name in self.keys()]
-        scalars = [array for array in arrays if array.dims == ("t",)]
+        scalars = [array for array in arrays if array.dims in ((), ("t",))]
         return xr.merge(scalars, join="outer", combine_attrs="drop")
 
     # The shared output format ---------------------------------------------#
@@ -158,7 +165,7 @@ class RunOutput(ABC):
         """
         array = self._read(name)
         units = array.attrs.get("units")
-        if units is None or not set(array.dims[1:]) <= set(FORMAT_DIMS):
+        if units is None or not set(array.dims) <= {"t", *FORMAT_DIMS}:
             return None
         order = [dim for dim in ("t", *FORMAT_DIMS) if dim in array.dims]
         array = array.transpose(*order).rename(self.format_names.get(name, name))
@@ -171,8 +178,9 @@ class RunOutput(ABC):
         """Return the run's grid products and marker snapshots in the shared format.
 
         The products on the grid (renamed by :attr:`format_names`) and the scalar
-        time series with units become variables over ``(t, species, x, y, z)``; the
-        other products (per surface, per column, ...) are left out. With ``samples``
+        products with units become variables over ``(t, species, x, y, z)``, without
+        ``t`` when the run is steady; the other products (per surface, per column,
+        ...) are left out. With ``samples``
         the marker snapshots of :meth:`_format_samples` are added, ``sample_id``
         padded with -1. The attributes are the run's :attr:`attrs`, with
         ``frame_axes`` if given; :func:`~plasma_data.output.validate` reports what a run
