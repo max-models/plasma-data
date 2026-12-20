@@ -530,14 +530,22 @@ def mapped_grid(
         coords[dim] = (dim, values, defaults)
 
     if spatial:
-        if not (isinstance(position, (tuple, list)) and len(position) == 3) and not (
-            isinstance(position, Mapping) and set(position) == set("XYZ")
-        ):
-            raise ValueError("position must be (X, Y, Z) or a mapping of X, Y and Z")
         if isinstance(position, Mapping):
+            if set(position) != set("XYZ"):
+                raise ValueError(
+                    "position must be (X, Y, Z) or a mapping of X, Y and Z"
+                )
             xyz = [np.asarray(position[axis], dtype=float) for axis in "XYZ"]
         else:
-            xyz = [np.asarray(value, dtype=float) for value in position]
+            try:
+                values = list(position)
+            except TypeError:
+                values = []
+            if len(values) != 3:
+                raise ValueError(
+                    "position must be (X, Y, Z) or a mapping of X, Y and Z"
+                )
+            xyz = [np.asarray(value, dtype=float) for value in values]
         for axis, values in zip("XYZ", xyz, strict=True):
             if values.shape != shape:
                 raise ValueError(
