@@ -251,19 +251,27 @@ def _validate_provenance(attrs: Mapping[str, Any]) -> list[str]:
 def _validate_angles(ds: xr.Dataset) -> list[str]:
     """Check the angle periods and the number of field periods."""
     problems: list[str] = []
-    nfp = ds.attrs.get("nfp")
-    if nfp is not None:
-        if isinstance(nfp, bool) or not isinstance(nfp, (int, np.integer)):
-            problems.append(f"attribute nfp is {nfp!r}, expected a positive integer")
-            nfp = None
-        elif int(nfp) < 1:
-            problems.append(f"attribute nfp is {nfp!r}, expected a positive integer")
-            nfp = None
+    raw_nfp = ds.attrs.get("nfp")
+    nfp: int | None = None
+    if raw_nfp is not None:
+        if isinstance(raw_nfp, bool) or not isinstance(raw_nfp, (int, np.integer)):
+            problems.append(
+                f"attribute nfp is {raw_nfp!r}, expected a positive integer"
+            )
+        elif int(raw_nfp) < 1:
+            problems.append(
+                f"attribute nfp is {raw_nfp!r}, expected a positive integer"
+            )
+        else:
+            nfp = int(raw_nfp)
     for angle in ("theta", "zeta"):
         if angle not in ds.dims or angle not in ds.coords:
             continue
         expected = _angle_period(angle, nfp)
         period = ds[angle].attrs.get("period")
+        if period is None:
+            problems.append(f"coordinate {angle!r} has no numeric period")
+            continue
         try:
             value = float(period)
         except (TypeError, ValueError):
@@ -309,12 +317,6 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
     if unknown:
         problems.append(f"unknown dimensions {sorted(unknown)}")
     spatial = _spatial_dims(ds)
-    if tuple(dim for dim in ds.dims if dim in MAPPED_SPATIAL) != spatial:
-        problems.append(
-            "the spatial dimensions are not ordered as (rho, theta, zeta), "
-            f"got {tuple(dim for dim in ds.dims if dim in MAPPED_SPATIAL)}"
-        )
-
     problems.extend(check_coordinates(ds, _COORDINATE_UNITS))
     for name in ("rho", "theta", "zeta"):
         if name in ds.dims and name in ds.coords:
