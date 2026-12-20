@@ -49,7 +49,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   series over `t` with units parsed from the header and friendly names for the known columns.
   `GempicxOutput` (a `RunOutput`) and `read_gempicx_run` combine a run's field and particle
   plotfiles and reduced diagnostics into one dataset; `GempicxUnits` gives the SI scale of
-  each code unit, with the derived velocity and electric-field scales.- `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
+  each code unit, with the derived velocity and electric-field scales.- `plasma_data.desc`: `from_desc` converts DESC's evaluation Datasets
+  (`plasma_plots.from_desc`, with `rho`, `theta` or `theta_P`, `zeta` and the mapped
+  `X`, `Y`, `Z` coordinates) into the mapped-grid layout, keeping DESC's names,
+  labels and descriptions, converting LaTeX units to plain SI (`"1"` when
+  dimensionless), filling the coordinate units, angle periods, `nfp`, `Conventions`
+  and provenance; `is_desc` recognises DESC's layout. Exported as
+  `plasma_data.from_desc` and `plasma_data.is_desc`. The mapped-grid layout also
+  accepts the PEST poloidal dimension `theta_P` and netCDF escapes unsafe variable
+  names such as `|B|`.
+
+- `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
   and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,

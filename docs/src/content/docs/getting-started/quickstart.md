@@ -72,9 +72,11 @@ species' masses and charges.
 ## Mapped grids
 
 Fields and markers on flux coordinates use the mapped-grid layout
-(`max-models-mapped-grid-1.0`): logical `rho`, `theta`, `zeta` dimensions (a subset),
-mapped `X`, `Y`, `Z` coordinates in metres, angle `period`s and `nfp`, vectors along
-`component`, and marker samples in logical or Cartesian positions:
+(`max-models-mapped-grid-1.0`): logical `rho`, `theta` (or the PEST angle `theta_P`),
+`zeta` dimensions (a subset), mapped `X`, `Y`, `Z` coordinates in metres, angle
+`period`s and `nfp`, vectors along `component`, and marker samples in logical or
+Cartesian positions. DESC evaluations (`plasma-plots.from_desc`) use the same layout:
+they validate with `validate_mapped_grid` and store with `write_mapped_grid`:
 
 ```python
 import numpy as np
@@ -106,6 +108,23 @@ order, missing or malformed `X`, `Y`, `Z`, `rho` outside `[0, 1]`, angle periods
 `nfp`, units and marker groups); `mapped_marker_samples` builds logical or Cartesian
 marker samples. The layout is documented in `plasma_data.mapped_grid` and plotted by
 `plasma-plots` (`.plasma.plot.slice(coords="physical", plane="RZ", ...)`).
+The PEST angle `theta_P` can take the place of `theta`.
+
+### DESC equilibria
+
+DESC evaluation Datasets (`plasma_plots.from_desc`, and their netCDF files) are read
+into the mapped-grid layout with `plasma_data.from_desc`: the coordinates `X`, `Y`,
+`Z`, angle periods, `nfp`, labels, plain SI units, `Conventions` and provenance are
+filled in, keeping DESC's quantity names such as `"|B|"` and `"sqrt(g)"`:
+
+```python
+import plasma_data
+
+ev = plasma_data.from_desc(
+    plasma_plots.from_desc(eq, ["|B|", "iota", "sqrt(g)"], rho=11, theta=32, zeta=24)
+)
+assert plasma_data.validate_mapped_grid(ev) == []
+```
 
 ### GVEC equilibria
 

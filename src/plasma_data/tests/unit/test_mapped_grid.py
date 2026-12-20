@@ -393,3 +393,219 @@ def test_mapped_marker_samples_padding() -> None:
             [1.0],
             num_samples=-1,
         )
+
+
+def _desc_pest_dataset() -> xr.Dataset:
+    """A Dataset laid out as ``plasma_plots.from_desc(..., sfl="pest")``."""
+    nfp = 5
+    rho = np.linspace(0.0, 1.0, 5)
+    theta_p = np.linspace(0.0, 2 * np.pi, 7, endpoint=False)
+    zeta = np.linspace(0.0, 2 * np.pi / nfp, 4, endpoint=False)
+    r, th, z = np.meshgrid(rho, theta_p, zeta, indexing="ij")
+    radius = 5.0 + 0.3 * r * np.cos(th)
+    position = {
+        "X": radius * np.cos(z),
+        "Y": radius * np.sin(z),
+        "Z": 0.5 * r * np.sin(th),
+    }
+    dims = ("rho", "theta_P", "zeta")
+    coords = {
+        "rho": (
+            "rho",
+            rho,
+            {
+                "label": r"$\rho$",
+                "long_name": "normalized toroidal flux radius",
+                "units": "1",
+            },
+        ),
+        "theta_P": (
+            "theta_P",
+            theta_p,
+            {
+                "label": r"$\theta_P$",
+                "long_name": "PEST poloidal angle",
+                "period": 2 * np.pi,
+                "units": "rad",
+            },
+        ),
+        "theta": (
+            dims,
+            2 * np.pi * np.ones_like(r),
+            {
+                "label": r"$\theta$",
+                "long_name": "DESC poloidal angle",
+                "period": 2 * np.pi,
+                "units": "rad",
+            },
+        ),
+        "zeta": (
+            "zeta",
+            zeta,
+            {
+                "label": r"$\zeta$",
+                "long_name": "toroidal angle",
+                "period": 2 * np.pi / nfp,
+                "units": "rad",
+            },
+        ),
+        **{
+            axis: (
+                dims,
+                values,
+                {"label": f"${axis}$", "long_name": axis.lower(), "units": "m"},
+            )
+            for axis, values in position.items()
+        },
+        "component": ("component", ["x", "y", "z"]),
+    }
+    variables = {
+        "|B|": (
+            dims,
+            np.ones_like(r),
+            {
+                "label": r"$|\mathbf{B}|$",
+                "long_name": "magnetic field strength",
+                "units": r"$\mathrm{T}$",
+                "nfp": nfp,
+            },
+        ),
+        "<|B|>": (
+            dims,
+            np.ones_like(r),
+            {
+                "label": r"$\langle |B| \rangle$",
+                "long_name": "flux-surface average",
+                "units": r"$\mathrm{T}$",
+                "nfp": nfp,
+            },
+        ),
+        "B": (
+            ("component", *dims),
+            np.ones((3, *r.shape)),
+            {
+                "label": r"$\mathbf{B}$",
+                "long_name": "magnetic field",
+                "units": r"$\mathrm{T}$",
+                "nfp": nfp,
+            },
+        ),
+        "iota": (
+            ("rho",),
+            0.7 + 0.4 * rho,
+            {
+                "label": r"$\iota$",
+                "long_name": "rotational transform",
+                "units": "1",
+                "nfp": nfp,
+            },
+        ),
+        "V": (
+            (),
+            1.0,
+            {
+                "label": r"$V$",
+                "long_name": "volume",
+                "units": r"$\mathrm{m}^{3}$",
+                "nfp": nfp,
+            },
+        ),
+    }
+    return xr.Dataset(
+        variables,
+        coords=coords,
+        attrs={
+            "Conventions": MAPPED_GRID_FORMAT,
+            "nfp": nfp,
+            **provenance("plasma-data"),
+        },
+    )
+
+
+def test_desc_pest_layout_is_compatible(tmp_path: Path) -> None:
+    ds = _desc_pest_dataset()
+    assert validate_mapped_grid(ds) == []
+    assert plasma_data.MAPPED_SPATIAL == ("rho", "theta", "zeta")
+    wrong_order = ds.assign(B=ds["B"].transpose("rho", "component", "theta_P", "zeta"))
+    assert any(
+        "not in the order" in message for message in validate_mapped_grid(wrong_order)
+    )
+    path = write_mapped_grid(ds, tmp_path / "desc.nc")
+    back = read_mapped_grid(path)
+    xr.testing.assert_allclose(back, ds)
+    assert "_mapped_grid_names" not in back.attrs
+
+
+def test_desc_pest_layout_reports_angle_and_dimension_problems() -> None:
+    ds = _desc_pest_dataset()
+    bad_period = ds.assign_coords(theta_P=ds["theta_P"].assign_attrs(period=1.0))
+    assert any(
+        "coordinate 'theta_P' has period" in message
+        for message in validate_mapped_grid(bad_period)
+    )
+    variables = {
+        "f": (("rho", "theta", "theta_P"), np.zeros((5, 2, 7)), {"units": "1"})
+    }
+    both = xr.Dataset(
+        variables,
+        coords={
+            "rho": ("rho", ds["rho"].values, {"units": "1"}),
+            "theta": ("theta", [0.0, 1.0], {"units": "rad", "period": 2 * np.pi}),
+            "theta_P": (
+                "theta_P",
+                ds["theta_P"].values,
+                {"units": "rad", "period": 2 * np.pi},
+            ),
+        },
+        attrs=ds.attrs,
+    )
+    assert any(
+        "both 'theta' and 'theta_P'" in message
+        for message in validate_mapped_grid(both)
+    )
+
+
+def test_builder_accepts_a_pest_grid() -> None:
+    nfp = 2
+    rho = np.array([0.0, 0.5, 1.0])
+    theta_p = np.linspace(0.0, 2 * np.pi, 4, endpoint=False)
+    zeta = np.linspace(0.0, 2 * np.pi / nfp, 3, endpoint=False)
+    r, th, z = np.meshgrid(rho, theta_p, zeta, indexing="ij")
+    position = (5.0 * np.ones_like(r), r * np.cos(th), r * np.sin(th))
+    dims = ("rho", "theta_P", "zeta")
+    ds = mapped_grid(
+        {
+            "mod_B": (dims, 1.0 + r, {"units": "T"}),
+            "B": (("component", *dims), np.ones((3, *r.shape)), {"units": "T"}),
+            "iota": (("rho",), 0.5 + rho, {"units": "1"}),
+        },
+        rho=rho,
+        theta_P=theta_p,
+        zeta=zeta,
+        position=position,
+        nfp=nfp,
+        attrs=provenance("plasma-data"),
+    )
+    assert validate_mapped_grid(ds) == []
+    assert ds["theta_P"].attrs["period"] == 2 * np.pi
+    assert ds["theta_P"].attrs["units"] == "rad"
+    assert ds["X"].dims == dims
+    assert "theta" not in ds.dims
+    with pytest.raises(ValueError, match="either theta or theta_P"):
+        mapped_grid(
+            {"mod_B": (dims, r, {"units": "T"})},
+            rho=rho,
+            theta=theta_p,
+            theta_P=theta_p,
+            zeta=zeta,
+            position=position,
+            attrs=provenance("plasma-data"),
+        )
+    with pytest.raises(ValueError, match="no coordinate"):
+        mapped_grid(
+            {"mod_B": (dims, r, {"units": "T"})},
+            rho=rho,
+            zeta=zeta,
+            position=position,
+            attrs=provenance("plasma-data"),
+        )
