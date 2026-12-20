@@ -8,8 +8,9 @@ First, ensure that `plasma-data` is [installed](/plasma-data/getting-started/ins
 ## The output format
 
 A dataset in the output format has the dims `t`, `species` and `x` (then `y`, `z`) in that
-order, a `units` attribute on every coordinate and variable, and global attributes saying
-which layout it is, its frame, the species' mass and charge and its provenance:
+order (`t` is absent for a steady run, and `species` only where there is one), a `units`
+attribute on every coordinate and variable, and global attributes saying which layout it is,
+its frame, the species' mass and charge and its provenance:
 
 ```python
 import numpy as np

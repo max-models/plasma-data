@@ -59,6 +59,7 @@ def run() -> xr.Dataset:
             "density": (("t", "species", "x", "y"), rng.uniform(size=moment)),
             "flux_x": (("t", "species", "x", "y"), rng.normal(size=moment)),
             "moment_xy": (("t", "species", "x", "y"), rng.normal(size=moment)),
+            "charge_density": (("t", "x", "y"), rng.normal(size=field)),
             "potential": (("t", "x", "y"), rng.normal(size=field)),
             "e_field_x": (("t", "x", "y"), rng.normal(size=field)),
             "b_field_z": (("x", "y"), np.full((5, 3), 0.02)),
@@ -82,6 +83,7 @@ def run() -> xr.Dataset:
         ("density", "1/m^3"),
         ("flux_x", "1/(m^2 s)"),
         ("moment_xy", "1/(m s^2)"),
+        ("charge_density", "C/m^3"),
         ("potential", "V"),
         ("e_field_x", "V/m"),
         ("b_field_z", "T"),
@@ -110,6 +112,7 @@ def test_the_validator_reports_each_problem(run: xr.Dataset, tmp_path: Path) -> 
     del bad.attrs["git_hash"]
     bad.attrs["mass"] = [1.0]
     bad["density"] = bad["density"].assign_attrs(units="1/cm^3")
+    bad["charge_density"] = bad["charge_density"].assign_attrs(units="C/m^2")
     bad["flux_x"] = bad["flux_x"].transpose("species", "t", "x", "y")
     bad["moment_yx"] = bad["moment_xy"]
     bad["e_field_q"] = bad["e_field_x"]
@@ -123,6 +126,7 @@ def test_the_validator_reports_each_problem(run: xr.Dataset, tmp_path: Path) -> 
         "'git_hash' is missing",
         "mass has 1 values for 2 species",
         "density: units '1/cm^3'",
+        "charge_density: units 'C/m^2', expected 'C/m^3'",
         "flux_x: dims",
         "moment_yx: not a valid component name",
         "e_field_q: not a valid component name",
@@ -172,6 +176,15 @@ def test_a_snapshot_follows_the_format_without_provenance(run: xr.Dataset) -> No
     }
     assert validate(snapshot, require_provenance=False) == []
     assert any("provenance" in p for p in validate(snapshot))
+
+
+def test_a_steady_dataset_follows_the_format(run: xr.Dataset) -> None:
+    steady = run.isel(t=-1, drop=True).drop_vars(
+        [name for name in run.data_vars if name.startswith("sample_")]
+    )
+    assert validate(steady) == []
+    assert "t" not in steady.dims
+    assert "charge_density" in steady
 
 
 def test_frame_axes() -> None:

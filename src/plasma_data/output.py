@@ -8,7 +8,7 @@ which code produced it: picnic writes this layout, and so do the readers of othe
 **Dimensions and coordinates**
 
 =============  ====================================================================
-``t``          time of the record, s, increasing
+``t``          time of the record, s, increasing; optional, absent for a steady run
 ``species``    species names (strings)
 ``x, y, z``    node coordinates of the grid, m, increasing; the spatial dims of every
                variable are a prefix of ``(x, y, z)`` and the same for all variables
@@ -40,6 +40,7 @@ name                                  dims                  units
 ``density``                           (t, species, space)   ``1/m^3``
 ``flux_<i>``                          (t, species, space)   ``1/(m^2 s)`` (``n u_i``)
 ``moment_<ij...>`` (order k >= 2)     (t, species, space)   :func:`moment_units`
+``charge_density``                    (t, species, space)   ``C/m^3``
 ``potential``                         (t, space)            ``V``
 ``e_field_<i>``                       (t, space)            ``V/m``
 ``b_field_<i>``                       (space) or (t, space) ``T``
@@ -160,6 +161,7 @@ _FIXED_UNITS = {
     "birth_density": "1/(m^3 s)",
     "birth_rate": "1/s",
     "current_density": "A/m^2",
+    "charge_density": "C/m^3",
     "density": "1/m^3",
     "electron_heating": "W/m^3",
     "f": "1/(m^3 eV)",
@@ -185,6 +187,7 @@ _PATTERNS = (
 )
 _KINDS = {
     "density": "moment",
+    "charge_density": "charge",
     "potential": "field",
     "sample_id": "sample",
     "sample_weight": "sample",
@@ -192,6 +195,7 @@ _KINDS = {
 #: The non-spatial dims each kind of variable must lead with (optional ones in []).
 _LEADING = {
     "moment": ("[t]", "[species]"),
+    "charge": ("[t]", "[species]"),
     "field": ("[t]",),
     "static": ("[t]",),
     "sample": ("[t]", "[species]", "sample"),
