@@ -78,7 +78,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from plasma_data._common import FormatError, check_coordinates
+from plasma_data._common import FormatError
 from plasma_data._lazy import lazy_module
 from plasma_data.output import PROVENANCE
 
@@ -239,6 +239,30 @@ def _validate_markers(ds: xr.Dataset) -> list[str]:
     return problems
 
 
+def _check_coordinates(ds: xr.Dataset) -> list[str]:
+    """Check the coordinate units and, for finite coordinates, their order."""
+    problems: list[str] = []
+    for dim, expected in _COORDINATE_UNITS.items():
+        if dim not in ds.dims:
+            continue
+        if dim not in ds.coords:
+            problems.append(f"dimension {dim!r} has no coordinate")
+            continue
+        if ds[dim].attrs.get("units") != expected:
+            problems.append(
+                f"coordinate {dim!r} has units {ds[dim].attrs.get('units')!r}, "
+                f"expected {expected!r}"
+            )
+        values = np.asarray(ds[dim].values, dtype=float)
+        if (
+            np.all(np.isfinite(values))
+            and values.size > 1
+            and not np.all(np.diff(values) > 0)
+        ):
+            problems.append(f"coordinate {dim!r} is not increasing")
+    return problems
+
+
 def _validate_provenance(attrs: Mapping[str, Any]) -> list[str]:
     """Check the global provenance attributes."""
     return [
@@ -317,14 +341,14 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
     if unknown:
         problems.append(f"unknown dimensions {sorted(unknown)}")
     spatial = _spatial_dims(ds)
-    problems.extend(check_coordinates(ds, _COORDINATE_UNITS))
+    problems.extend(_check_coordinates(ds))
     for name in ("rho", "theta", "zeta"):
         if name in ds.dims and name in ds.coords:
             values = np.asarray(ds[name].values, dtype=float)
-            if not np.all(np.isfinite(values)):
-                problems.append(f"coordinate {name!r} is not finite")
             if name == "rho" and (
-                values.size == 0 or values.min() < -1e-12 or values.max() > 1 + 1e-12
+                values.size == 0
+                or np.nanmin(values) < -1e-12
+                or np.nanmax(values) > 1 + 1e-12
             ):
                 problems.append("coordinate 'rho' is outside [0, 1]")
     if "species" in ds.dims and "species" not in ds.coords:
