@@ -18,9 +18,9 @@ datasets with fixed names, dims and units:
   output of any model, with the grid moments of each species, the
   fields, marker samples and the run’s provenance; the flux-surface
   profiles over `rho` (power and density, temperature, pressure and
-  current) and fast-ion distributions `f(rho, E, xi)` over `(rho,
-  energy, pitch)`; a validator that lists what a dataset gets wrong, and
-  netCDF files that are checked on writing and on reading;
+  current) and fast-ion distributions `f(rho, E, xi)` over
+  `(rho, energy, pitch)`; a validator that lists what a dataset gets
+  wrong, and netCDF files that are checked on writing and on reading;
 - **field maps** (`plasma_data.field_map`): external fields on a grid
   (magnet and coil maps, fields computed offline), read, written and
   interpolated multilinearly to any position;
