@@ -557,6 +557,10 @@ def mapped_grid(
         coords[dim] = (dim, values, defaults)
 
     if spatial:
+        if position is None:
+            raise ValueError(
+                "position (X, Y, Z) is required when spatial dims are used"
+            )
         if isinstance(position, Mapping):
             if set(position) != set("XYZ"):
                 raise ValueError(
