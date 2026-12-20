@@ -7,6 +7,19 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Struphy conventions in the mapped-grid layout: `max-models-mapped-grid-1.0` also accepts
+  Struphy's logical unit-cube dimensions `eta1`, `eta2`, `eta3` (each in `[0, 1]`,
+  dimensionless) alongside the flux coordinates `(rho, theta, zeta)`, integer component
+  labels `0, 1, 2` alongside `x, y, z`, and marker sample logic positions `sample_eta1`,
+  `sample_eta2`, `sample_eta3` (`MAPPED_LOGICAL`, `mapped_grid(eta1=..., ...)`,
+  `mapped_marker_samples(..., coordinates=("eta1", "eta2", "eta3"))`). The two coordinate
+  families are never mixed.
+- `plasma_data.struphy`: `from_struphy` converts Struphy's xarray products (fields,
+  scalar series, orbit datasets, mappings and `Output`-like objects) into the mapped-grid
+  layout, filling missing units as `"1"`; `to_struphy` converts mapped-grid datasets back
+  to Struphy's logical cube, component indices and `(t, marker)` orbit variables (scaling
+  flux angles to `[0, 1]`); `is_struphy` recognises native Struphy-like arrays. Exported
+  as `plasma_data.from_struphy`, `plasma_data.to_struphy` and `plasma_data.is_struphy`.
 - `plasma_data.gvec`: `from_gvec` converts GVEC's evaluation Datasets
   (`state.evaluate(...)`, `evaluate_sfl(...)`) into the mapped-grid layout, with logical or
   Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
