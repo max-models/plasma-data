@@ -76,6 +76,27 @@ order, missing or malformed `X`, `Y`, `Z`, `rho` outside `[0, 1]`, angle periods
 marker samples. The layout is documented in `plasma_data.mapped_grid` and plotted by
 `plasma-plots` (`.plasma.plot.slice(coords="physical", plane="RZ", ...)`).
 
+## Struphy products
+
+The mapped-grid layout also accepts Struphy's logical unit-cube dimensions `eta1`,
+`eta2`, `eta3` in `[0, 1]`, integer component indices `0, 1, 2` and marker positions
+`sample_eta1`, `sample_eta2`, `sample_eta3`. `plasma_data.struphy` converts Struphy's
+xarray products to and from the layout without importing Struphy:
+
+```python
+from plasma_data import from_struphy, to_struphy
+
+ds = from_struphy(struphy_output.evaluate("em_fields/phi"))
+plasma_data.write_mapped_grid(ds, "phi.nc")
+back = to_struphy(ds)  # eta1, eta2, eta3, component 0..2, Struphy orbit datasets
+```
+
+`from_struphy` accepts a field or scalar `DataArray`, a `Dataset`, an orbit dataset on
+`(t, marker)` with `x`, `y`, `z`, `v1`, `v2`, `v3` and `weight`, a mapping of products or
+an `Output`-like object; `to_struphy` returns Struphy's conventions (flux angles are
+scaled to `[0, 1]`). Variables without `units` metadata get dimensionless code units
+`"1"`.
+
 ## Field maps
 
 ```python
