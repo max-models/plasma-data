@@ -13,6 +13,7 @@ def test_importing_takeout_does_not_load_xarray() -> None:
         "import sys, plasma_data\n"
         "assert 'xarray.core' not in sys.modules and 'pandas' not in sys.modules\n"
         "plasma_data.FieldMap, plasma_data.read, plasma_data.beam_markers\n"
+        "plasma_data.from_gvec, plasma_data.is_gvec\n"
         "plasma_data.from_polarfeec, plasma_data.is_polarfeec\n"
         "assert 'xarray.core' not in sys.modules\n"
         "import numpy as np\n"
