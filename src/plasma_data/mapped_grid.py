@@ -1,42 +1,54 @@
 """Fields and markers on structured mapped grids, as xarray/netCDF.
 
 This is the output layout ``max-models-mapped-grid-1.0`` for models whose grid is a
-logical product of flux coordinates mapped to physical space, such as PolarFEEC's
-``(rho, theta, zeta)`` coordinates on a torus or stellarator. It complements the
-Cartesian and cylindrical :mod:`plasma_data.output` layout.
+logical product mapped to physical space, such as PolarFEEC's flux coordinates
+``(rho, theta, zeta)`` on a torus or stellarator and Struphy's logical unit cube
+``(eta1, eta2, eta3)``. It complements the Cartesian and cylindrical
+:mod:`plasma_data.output` layout; :mod:`plasma_data.struphy` converts Struphy's
+products to and from it.
 
 **Dimensions and coordinates**
 
 =============  ====================================================================
 ``t``          time of the record, s, increasing (optional)
 ``species``    species names (strings, optional)
-``component``  Cartesian vector components ``x``, ``y``, ``z`` (optional)
+``component``  vector components ``x``, ``y``, ``z`` or logical indices ``0``, ``1``, ``2`` (optional)
 ``rho``        radial flux label in ``[0, 1]``, dimensionless
 ``theta``      poloidal angle in rad, with ``period = 2*pi``
 ``zeta``       toroidal angle in rad, with ``period = 2*pi/nfp`` (or ``2*pi``)
+``eta1``       first logical coordinate of a mapped unit cube in ``[0, 1]``, dimensionless
+``eta2``       second logical coordinate of a mapped unit cube in ``[0, 1]``, dimensionless
+``eta3``       third logical coordinate of a mapped unit cube in ``[0, 1]``, dimensionless
 ``sample``     index of a marker sample (no coordinate values)
 =============  ====================================================================
 
-A dataset uses an ordered subset of ``rho``, ``theta``, ``zeta``: a 2-D polar disk has
-``rho`` and ``theta``, a profile has ``rho`` alone. Every grid variable's dimensions
-follow the order ``(t, species, component, rho, theta, zeta)`` with the absent ones
-left out. The mapped physical position is the coordinates ``X``, ``Y`` and ``Z`` in
-metres over the dataset's spatial dimensions. The number of field periods is the
-global attribute ``nfp``; the angle coordinates carry their ``period`` in radians.
+A dataset uses one of two logical coordinate families: an ordered subset of flux
+coordinates ``(rho, theta, zeta)``, or an ordered subset of the logical unit-cube
+coordinates ``(eta1, eta2, eta3)`` used by Struphy (each in ``[0, 1]``, no periods).
+A 2-D polar disk has ``rho`` and ``theta``, a profile has ``rho`` alone. The two
+families are never mixed. Every grid variable's dimensions follow the order
+``(t, species, component, rho, theta, zeta)`` or ``(t, species, component, eta1,
+eta2, eta3)`` with the absent ones left out. The mapped physical position is the
+coordinates ``X``, ``Y`` and ``Z`` in metres over the dataset's spatial dimensions.
+The number of field periods is the global attribute ``nfp``; the flux angle
+coordinates carry their ``period`` in radians.
 
 **Variables**
 
 Grid variables carry ``units`` (use ``"1"`` for a dimensionless quantity), and may
 carry ``label`` (mathtext) and ``long_name``. Vectors use the ``component`` dimension
-with Cartesian components. Optional quadrature weights ``rho_weight``,
-``theta_weight`` and ``zeta_weight`` have the units of their coordinate's cell measure.
+with Cartesian components ``x``, ``y``, ``z``; integer components ``0``, ``1``, ``2``
+are accepted for Struphy's basis components. Optional quadrature weights
+``rho_weight``, ``theta_weight`` and ``zeta_weight`` have the units of their
+coordinate's cell measure.
 
 Marker samples are ``sample_<name>`` variables on ``(t, species, sample)`` (with the
 leading dims optional): ``sample_id`` (padded with -1), ``sample_weight`` (particles
-per marker), ``sample_vx``, ``sample_vy``, ``sample_vz`` (m/s) and positions in either
-Cartesian coordinates (``sample_x``, ``sample_y``, ``sample_z`` in m) or the logical
+per marker), ``sample_vx``, ``sample_vy``, ``sample_vz`` (m/s) and positions in
+Cartesian coordinates (``sample_x``, ``sample_y``, ``sample_z`` in m), flux
 coordinates (``sample_rho`` dimensionless, ``sample_theta`` and ``sample_zeta`` in
-rad).
+rad) or logical unit-cube coordinates (``sample_eta1``, ``sample_eta2``,
+``sample_eta3``, dimensionless).
 
 The global ``Conventions`` attribute is :data:`MAPPED_GRID_FORMAT`; provenance uses
 :func:`plasma_data.output.provenance`.
@@ -89,6 +101,7 @@ else:
 
 __all__ = [
     "MAPPED_GRID_FORMAT",
+    "MAPPED_LOGICAL",
     "MAPPED_SPATIAL",
     "check_mapped_grid",
     "mapped_grid",
@@ -101,19 +114,37 @@ __all__ = [
 #: The name and version of the layout, stored in the ``Conventions`` attribute.
 MAPPED_GRID_FORMAT = "max-models-mapped-grid-1.0"
 
-#: The spatial dimensions of the layout, in their order.
+#: The flux-coordinate spatial dimensions of the layout, in their order.
 MAPPED_SPATIAL = ("rho", "theta", "zeta")
 
-#: The canonical order of every grid variable's dimensions.
-_CANONICAL = ("t", "species", "component", *MAPPED_SPATIAL)
+#: The logical unit-cube spatial dimensions of Struphy, in their order.
+MAPPED_LOGICAL = ("eta1", "eta2", "eta3")
 
-_COORDINATE_UNITS = {"t": "s", "rho": "1", "theta": "rad", "zeta": "rad"}
+#: The logical coordinate families, each in canonical spatial order.
+_FAMILIES = (MAPPED_SPATIAL, MAPPED_LOGICAL)
+_SPATIAL_NAMES = frozenset(dim for family in _FAMILIES for dim in family)
+
+#: The canonical order of every grid variable's dimensions.
+_CANONICAL = ("t", "species", "component", *MAPPED_SPATIAL, *MAPPED_LOGICAL)
+
+_COORDINATE_UNITS = {
+    "t": "s",
+    "rho": "1",
+    "theta": "rad",
+    "zeta": "rad",
+    "eta1": "1",
+    "eta2": "1",
+    "eta3": "1",
+}
 
 _LABELS = {
     "t": ("time", r"$t$"),
     "rho": ("normalized toroidal flux radius", r"$\rho$"),
     "theta": ("poloidal angle", r"$\theta$"),
     "zeta": ("toroidal angle", r"$\zeta$"),
+    "eta1": ("logical coordinate 1", r"$\eta_1$"),
+    "eta2": ("logical coordinate 2", r"$\eta_2$"),
+    "eta3": ("logical coordinate 3", r"$\eta_3$"),
     "species": ("species", "species"),
     "component": ("component", "component"),
     "sample": ("marker", "marker"),
@@ -125,7 +156,9 @@ _WEIGHTS = {
     "zeta_weight": ("zeta", "rad", "toroidal quadrature weight"),
 }
 
-_SAMPLE = re.compile(r"^sample_(?:(id|weight)|(v?)([xyz])|(rho|theta|zeta))$")
+_SAMPLE = re.compile(
+    r"^sample_(?:(id|weight)|(v?)([xyz])|(rho|theta|zeta|eta1|eta2|eta3))$"
+)
 _SAMPLE_UNITS = {
     "sample_id": "1",
     "sample_weight": "1",
@@ -138,15 +171,38 @@ _SAMPLE_UNITS = {
     "sample_rho": "1",
     "sample_theta": "rad",
     "sample_zeta": "rad",
+    "sample_eta1": "1",
+    "sample_eta2": "1",
+    "sample_eta3": "1",
 }
 _CARTESIAN = ("sample_x", "sample_y", "sample_z")
 _LOGICAL = ("sample_rho", "sample_theta", "sample_zeta")
+_LOGICAL_ETA = ("sample_eta1", "sample_eta2", "sample_eta3")
+_POSITION_GROUPS = (
+    (_CARTESIAN, "Cartesian"),
+    (_LOGICAL, "logical"),
+    (_LOGICAL_ETA, "logical eta"),
+)
 _VELOCITIES = ("sample_vx", "sample_vy", "sample_vz")
+_COMPONENTS = (("x", "y", "z"), ("0", "1", "2"))
+
+
+def _family_from_names(names: set[str]) -> tuple[str, ...]:
+    """Return the single logical family present in ``names``, or ``()`` if none."""
+    flux = tuple(dim for dim in MAPPED_SPATIAL if dim in names)
+    logical = tuple(dim for dim in MAPPED_LOGICAL if dim in names)
+    if flux and logical:
+        raise ValueError(
+            "a mapped grid uses either flux coordinates "
+            f"{MAPPED_SPATIAL} or logical coordinates {MAPPED_LOGICAL}, not both; "
+            f"got {(*flux, *logical)}"
+        )
+    return flux or logical
 
 
 def _spatial_dims(ds: xr.Dataset) -> tuple[str, ...]:
-    """Return the dataset's spatial dimensions, ordered as in :data:`MAPPED_SPATIAL`."""
-    return tuple(dim for dim in MAPPED_SPATIAL if dim in ds.dims)
+    """Return the dataset's spatial dimensions in their family's canonical order."""
+    return _family_from_names({str(dim) for dim in ds.dims})
 
 
 def _as_variable(spec: Any) -> tuple[tuple[str, ...], np.ndarray, dict[str, Any]]:
@@ -172,7 +228,7 @@ def _spatial_shape(
 ) -> tuple[tuple[str, ...], tuple[int, ...]]:
     """Return the spatial dims used by the variables and their shape."""
     dims = {dim for spec in variables.values() for dim in _as_variable(spec)[0]}
-    spatial = tuple(dim for dim in MAPPED_SPATIAL if dim in dims or dim in coordinates)
+    spatial = _family_from_names(dims | set(coordinates))
     missing = [dim for dim in spatial if dim not in coordinates]
     if missing:
         raise ValueError(f"no coordinate for spatial dimension(s) {missing}")
@@ -228,12 +284,12 @@ def _validate_markers(ds: xr.Dataset) -> list[str]:
             problems.append(f"{name}: dims {variable.dims} miss 'sample'")
         problems.extend(_sample_dims(ds, name, variable))
     present = set(samples)
-    for group, label in ((_CARTESIAN, "Cartesian"), (_LOGICAL, "logical")):
+    for group, label in _POSITION_GROUPS:
         chosen = [name for name in group if name in present]
         if chosen and len(chosen) != 3:
             missing = [name for name in group if name not in present]
             problems.append(f"marker {label} positions need {group}; missing {missing}")
-    if not any(name in present for name in (*_CARTESIAN, *_LOGICAL)):
+    if not any(name in present for group, _ in _POSITION_GROUPS for name in group):
         problems.append("marker samples have no positions")
     velocities = [name for name in _VELOCITIES if name in present]
     if velocities and len(velocities) != 3:
@@ -343,17 +399,26 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
     unknown = {str(dim) for dim in ds.dims} - allowed_dims
     if unknown:
         problems.append(f"unknown dimensions {sorted(unknown)}")
-    spatial = _spatial_dims(ds)
+    dim_names = {str(dim) for dim in ds.dims}
+    flux_dims = [dim for dim in MAPPED_SPATIAL if dim in dim_names]
+    logical_dims = [dim for dim in MAPPED_LOGICAL if dim in dim_names]
+    if flux_dims and logical_dims:
+        problems.append(
+            "a mapped grid uses either flux coordinates "
+            f"{MAPPED_SPATIAL} or logical coordinates {MAPPED_LOGICAL}, not both; "
+            f"got {(*flux_dims, *logical_dims)}"
+        )
+    spatial = tuple(flux_dims or logical_dims)
     problems.extend(_check_coordinates(ds))
-    for name in ("rho", "theta", "zeta"):
+    for name in (*("rho", "theta", "zeta"), *MAPPED_LOGICAL):
         if name in ds.dims and name in ds.coords:
             values = np.asarray(ds[name].values, dtype=float)
-            if name == "rho" and (
+            if name in ("rho", *MAPPED_LOGICAL) and (
                 values.size == 0
                 or np.nanmin(values) < -1e-12
                 or np.nanmax(values) > 1 + 1e-12
             ):
-                problems.append("coordinate 'rho' is outside [0, 1]")
+                problems.append(f"coordinate {name!r} is outside [0, 1]")
     if "species" in ds.dims and "species" not in ds.coords:
         problems.append("dimension 'species' has no coordinate")
     if "component" in ds.dims:
@@ -361,8 +426,10 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
             problems.append("dimension 'component' has no coordinate")
         else:
             values = tuple(str(value) for value in ds["component"].values)
-            if values != ("x", "y", "z"):
-                problems.append(f"coordinate 'component' is {values}, expected x, y, z")
+            if values not in _COMPONENTS:
+                problems.append(
+                    f"coordinate 'component' is {values}, expected x, y, z or 0, 1, 2"
+                )
 
     if spatial:
         for axis in "XYZ":
@@ -409,7 +476,7 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
         if unknown_dims:
             problems.append(f"{variable_name}: unknown dimensions {unknown_dims}")
             continue
-        if set(dims) & set(MAPPED_SPATIAL) and not set(dims) <= set(
+        if set(dims) & _SPATIAL_NAMES and not set(dims) <= set(
             (*_CANONICAL[:3], *spatial)
         ):
             problems.append(
@@ -418,7 +485,8 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
         if dims != tuple(dim for dim in _CANONICAL if dim in dims):
             problems.append(
                 f"{variable_name}: dims {dims} are not in the order "
-                f"(t, species, component, rho, theta, zeta)"
+                "(t, species, component, rho, theta, zeta) or "
+                "(t, species, component, eta1, eta2, eta3)"
             )
     problems.extend(_validate_markers(ds))
     return problems
@@ -461,11 +529,14 @@ def mapped_grid(
     rho: Any = None,
     theta: Any = None,
     zeta: Any = None,
+    eta1: Any = None,
+    eta2: Any = None,
+    eta3: Any = None,
     position: Any = None,
     nfp: int | None = None,
     weights: Mapping[str, Any] | None = None,
     samples: xr.Dataset | None = None,
-    component: Sequence[str] = ("x", "y", "z"),
+    component: Sequence[str | int] = ("x", "y", "z"),
     attrs: Mapping[str, Any] | None = None,
 ) -> xr.Dataset:
     """Build a Dataset in the mapped-grid layout and check it.
@@ -475,17 +546,24 @@ def mapped_grid(
     variables : mapping of str to DataArray or tuple
         The grid variables: a DataArray, or ``(dims, values)``, or
         ``(dims, values, attrs)``. Dims follow ``(t, species, component, rho,
-        theta, zeta)`` with absent ones left out.
+        theta, zeta)`` or ``(t, species, component, eta1, eta2, eta3)`` with
+        absent ones left out.
     t : array_like, optional
         The time coordinate in s, when a variable has the ``t`` dimension.
     species : sequence of str, optional
         The species labels, when a variable has the ``species`` dimension.
     rho, theta, zeta : array_like, optional
-        The logical coordinates in use: ``rho`` in ``[0, 1]``, the angles in rad.
-        Each spatial dim used by a variable needs its coordinate.
+        Flux coordinates in use: ``rho`` in ``[0, 1]``, the angles in rad. Each
+        spatial dim used by a variable needs its coordinate. Do not mix with
+        ``eta1``, ``eta2``, ``eta3``.
+    eta1, eta2, eta3 : array_like, optional
+        Logical unit-cube coordinates (Struphy's convention), each in ``[0, 1]``
+        and dimensionless. Each spatial dim used by a variable needs its
+        coordinate. Do not mix with ``rho``, ``theta``, ``zeta``.
     position : sequence of three array_like, optional
         The Cartesian position ``(X, Y, Z)`` in m over all spatial dims, in the
-        order ``rho``, ``theta``, ``zeta`` of the spatial dims in use.
+        order of the spatial dims in use (``rho, theta, zeta`` or ``eta1, eta2,
+        eta3``).
     nfp : int, optional
         The number of field periods, stored as the attribute ``nfp``; it sets the
         period of ``zeta`` to ``2*pi/nfp``.
@@ -494,8 +572,9 @@ def mapped_grid(
         over their coordinate).
     samples : xarray.Dataset, optional
         Marker sample variables such as those from :func:`mapped_marker_samples`.
-    component : sequence of str, optional
-        The three component coordinate values; default ``("x", "y", "z")``.
+    component : sequence of str or int, optional
+        The three component coordinate values: default ``("x", "y", "z")`` or
+        Struphy's ``(0, 1, 2)``.
     attrs : mapping, optional
         Global attributes; ``Conventions``, ``nfp`` and the defaults are set here.
 
@@ -512,7 +591,14 @@ def mapped_grid(
     """
     coords_supplied = {
         name: np.asarray(value, dtype=float)
-        for name, value in (("rho", rho), ("theta", theta), ("zeta", zeta))
+        for name, value in (
+            ("rho", rho),
+            ("theta", theta),
+            ("zeta", zeta),
+            ("eta1", eta1),
+            ("eta2", eta2),
+            ("eta3", eta3),
+        )
         if value is not None
     }
     spatial, shape = _spatial_shape(variables, coords_supplied)
@@ -543,8 +629,16 @@ def mapped_grid(
             )
         coords["species"] = ("species", [str(value) for value in species])
     if "component" in used_dims:
-        values = tuple(str(value) for value in component)
-        coords["component"] = ("component", list(values))
+        raw = list(component)
+        component_values: list[Any]
+        if all(
+            isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+            for value in raw
+        ):
+            component_values = [int(value) for value in raw]
+        else:
+            component_values = [str(value) for value in raw]
+        coords["component"] = ("component", component_values)
 
     for dim, values in coords_supplied.items():
         defaults: dict[str, Any] = {
@@ -636,15 +730,17 @@ def mapped_marker_samples(
     ids : array_like or None
         Marker ids, ``(n,)``; ``None`` omits ``sample_id``.
     positions : array_like
-        ``(ndim, n)`` positions: Cartesian ``(x, y, z)`` in m or logical
-        ``(rho, theta, zeta)`` with angles in rad.
+        ``(ndim, n)`` positions: Cartesian ``(x, y, z)`` in m, flux
+        ``(rho, theta, zeta)`` with angles in rad, or logical unit-cube
+        ``(eta1, eta2, eta3)`` dimensionless.
     velocities : array_like
         ``(nvel, n)`` Cartesian velocities in m/s: ``sample_vx``, ...
     weights : array_like
         ``(n,)`` physical particles per marker.
     coordinates : sequence of str, optional
-        ``("x", "y", "z")`` for Cartesian positions (default) or
-        ``("rho", "theta", "zeta")`` for logical positions.
+        ``("x", "y", "z")`` for Cartesian positions (default),
+        ``("rho", "theta", "zeta")`` for flux coordinates or
+        ``("eta1", "eta2", "eta3")`` for logical unit-cube coordinates.
     num_samples : int, optional
         The length of the ``sample`` dim (default ``n``); markers past ``num_samples``
         are dropped, missing ones padded with ``sample_id = -1`` and NaN.
@@ -655,10 +751,14 @@ def mapped_marker_samples(
         The sample variables with their units and no attributes.
     """
     names = tuple(coordinates)
-    if names not in (("x", "y", "z"), ("rho", "theta", "zeta")):
+    if names not in (
+        ("x", "y", "z"),
+        ("rho", "theta", "zeta"),
+        ("eta1", "eta2", "eta3"),
+    ):
         raise ValueError(
-            "coordinates must be ('x', 'y', 'z') or ('rho', 'theta', 'zeta'), "
-            f"got {names}"
+            "coordinates must be ('x', 'y', 'z'), ('rho', 'theta', 'zeta') or "
+            f"('eta1', 'eta2', 'eta3'), got {names}"
         )
     positions = np.atleast_2d(np.asarray(positions, dtype=float))
     velocities = np.atleast_2d(np.asarray(velocities, dtype=float))

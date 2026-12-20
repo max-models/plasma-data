@@ -6,8 +6,10 @@
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
-  flux coordinates (``max-models-mapped-grid-1.0``), with a builder, validator and netCDF
-  files;
+  flux coordinates or Struphy's logical unit cube (``max-models-mapped-grid-1.0``), with a
+  builder, validator and netCDF files;
+- :mod:`plasma_data.struphy`: convert Struphy's xarray products to and from the mapped-grid
+  layout, accepted also through :func:`from_struphy` and :func:`to_struphy`;
 - :mod:`plasma_data.gvec`: GVEC's evaluation Datasets read into the mapped-grid layout
   (:func:`~plasma_data.gvec.from_gvec`);
 - :mod:`plasma_data.polarfeec`: PolarFEEC's evaluation Datasets read into the mapped-grid
@@ -58,6 +60,7 @@ from plasma_data.gempicx import (
 from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
 from plasma_data.mapped_grid import (
     MAPPED_GRID_FORMAT,
+    MAPPED_LOGICAL,
     MAPPED_SPATIAL,
     check_mapped_grid,
     mapped_grid,
@@ -83,6 +86,7 @@ from plasma_data.output import (
 )
 from plasma_data.polarfeec import from_polarfeec, is_polarfeec
 from plasma_data.run_output import RunOutput
+from plasma_data.struphy import from_struphy, is_struphy, to_struphy
 
 __all__ = [
     "AXES",
@@ -98,6 +102,7 @@ __all__ = [
     "GempicxOutput",
     "GempicxUnits",
     "MAPPED_GRID_FORMAT",
+    "MAPPED_LOGICAL",
     "MAPPED_SPATIAL",
     "Placement",
     "RunOutput",
@@ -107,8 +112,10 @@ __all__ = [
     "check_mapped_grid",
     "from_gvec",
     "from_polarfeec",
+    "from_struphy",
     "is_gvec",
     "is_polarfeec",
+    "is_struphy",
     "kinetic_energy",
     "mapped_grid",
     "mapped_marker_samples",
@@ -125,6 +132,7 @@ __all__ = [
     "read_gempicx_run",
     "read_mapped_grid",
     "state_mass",
+    "to_struphy",
     "validate",
     "validate_beam_markers",
     "validate_field_map",

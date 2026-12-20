@@ -10,9 +10,8 @@ module reads them as the xarray layouts of plasma-data:
   layout (:mod:`plasma_data.output`), mapping GEMPICX's field names to the layout
   names: ``phi`` to ``potential``, ``Ex``, ``Ey``, ``Ez`` to ``e_field_x``,
   ``e_field_y``, ``e_field_z``, ``Bx``, ``By``, ``Bz`` to ``b_field_x``,
-  ``b_field_y``, ``b_field_z``. Other GEMPICX fields are kept under their names
-  (``rho`` is GEMPICX's charge density, not the layout's number density
-  ``density``).
+  ``b_field_y``, ``b_field_z``, and ``rho`` (GEMPICX's charge density) to
+  ``charge_density``. Other GEMPICX fields are kept under their names.
 - :func:`read_gempicx_particles` reads the species directories of a particle
   plotfile as the marker samples of the layout (``sample_<x|y|z>``,
   ``sample_v<x|y|z>``, ``sample_weight``, ``sample_id`` over ``species`` and
@@ -77,7 +76,7 @@ _FIELD_NAMES = {
     "Bx": ("b_field_x", "T", "magnetic_field"),
     "By": ("b_field_y", "T", "magnetic_field"),
     "Bz": ("b_field_z", "T", "magnetic_field"),
-    "rho": ("rho", "C/m^3", "charge_density"),
+    "rho": ("charge_density", "C/m^3", "charge_density"),
     "divD": ("divD", "C/m^3", "charge_density"),
 }
 

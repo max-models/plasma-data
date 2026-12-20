@@ -7,6 +7,19 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Struphy conventions in the mapped-grid layout: `max-models-mapped-grid-1.0` also accepts
+  Struphy's logical unit-cube dimensions `eta1`, `eta2`, `eta3` (each in `[0, 1]`,
+  dimensionless) alongside the flux coordinates `(rho, theta, zeta)`, integer component
+  labels `0, 1, 2` alongside `x, y, z`, and marker sample logic positions `sample_eta1`,
+  `sample_eta2`, `sample_eta3` (`MAPPED_LOGICAL`, `mapped_grid(eta1=..., ...)`,
+  `mapped_marker_samples(..., coordinates=("eta1", "eta2", "eta3"))`). The two coordinate
+  families are never mixed.
+- `plasma_data.struphy`: `from_struphy` converts Struphy's xarray products (fields,
+  scalar series, orbit datasets, mappings and `Output`-like objects) into the mapped-grid
+  layout, filling missing units as `"1"`; `to_struphy` converts mapped-grid datasets back
+  to Struphy's logical cube, component indices and `(t, marker)` orbit variables (scaling
+  flux angles to `[0, 1]`); `is_struphy` recognises native Struphy-like arrays. Exported
+  as `plasma_data.from_struphy`, `plasma_data.to_struphy` and `plasma_data.is_struphy`.
 - `plasma_data.gvec`: `from_gvec` converts GVEC's evaluation Datasets
   (`state.evaluate(...)`, `evaluate_sfl(...)`) into the mapped-grid layout, with logical or
   Boozer/PEST angles as `theta` and `zeta` (the originals in `gvec_angle`), `pos` as `X`,
@@ -19,19 +32,24 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the angle periods and `nfp`, and checks the result; `is_polarfeec` recognises
   PolarFEEC's evaluation data. Datasets already in the mapped-grid layout pass through
   unchanged.
+- `plasma_data.output` knows `charge_density` (C/m^3) on `(t, species, x, y, z)` (the
+  non-spatial dims optional), beamtracer's beam charge density.
+- `plasma_data.RunOutput` reads steady runs whose products have no `t` dimension, such as
+  beamtracer's `BeamOptics`: `evaluate` refuses `t` on them, `scalars` returns the products
+  with dims `()` or `("t",)`, and `dataset` and `to_netcdf` write the steady grid products
+  without `t`.
 - `plasma_data.gempicx`: GEMPICX's diagnostics in the shared layouts. `read_gempicx_fields`
   reads a full-diagnostics AMReX field plotfile as a snapshot of the output layout, mapping
   `phi` to `potential`, `Ex`/`Ey`/`Ez` to `e_field_x`/`e_field_y`/`e_field_z` and
-  `Bx`/`By`/`Bz` to `b_field_x`/`b_field_y`/`b_field_z` (other fields keep their names or a
-  sanitized one; `rho` stays GEMPICX's charge density). `read_gempicx_particles` reads the
+  `Bx`/`By`/`Bz` to `b_field_x`/`b_field_y`/`b_field_z`, and `rho` to `charge_density` (other
+  fields keep their names or a sanitized one). `read_gempicx_particles` reads the
   pure-SoA species binaries of a particle plotfile as `sample_*` marker samples over
   `(species, sample)`, padded per species, with species masses and charges from the job info
   or the caller. `read_gempicx_reduced` reads reduced-diagnostics text files as scalar time
   series over `t` with units parsed from the header and friendly names for the known columns.
   `GempicxOutput` (a `RunOutput`) and `read_gempicx_run` combine a run's field and particle
   plotfiles and reduced diagnostics into one dataset; `GempicxUnits` gives the SI scale of
-  each code unit, with the derived velocity and electric-field scales.
-- `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
+  each code unit, with the derived velocity and electric-field scales.- `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
   and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,
@@ -54,6 +72,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `adios2` extra (`openpmd-api`); they unpack AMReX's idcpu particle ids (WarpX and
   ImpactX), so WarpX's samples keep their marker ids. `samples_from_openpmd` takes
   `iterations=` to select a subset.
+
+### Fixed
+
+- `RunOutput.dataset` leaves out products with dims outside `(t, species, x, y, z)` also
+  when they have no leading `t` (steady products used to slip through the check).
 
 ## [0.1.0] - 2026-12-19
 

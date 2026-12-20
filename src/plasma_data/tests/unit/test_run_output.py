@@ -124,3 +124,58 @@ def test_a_minimal_subclass_has_no_attrs_or_samples() -> None:
     assert "sample_x" not in ds
     with pytest.raises(TypeError):
         RunOutput()  # type: ignore[abstract]
+
+
+class SteadyOutput(RunOutput):
+    """A steady run (no ``t``): the products of a beam code."""
+
+    format_names = {"charge": "charge_density"}
+
+    def __init__(self) -> None:
+        x = np.linspace(0.0, 1.0, 5)
+        y = np.linspace(0.0, 0.5, 3)
+        self.products = {
+            "potential": xr.DataArray(
+                np.outer(x, np.ones_like(y)), dims=("x", "y"), coords={"x": x, "y": y}
+            ).assign_attrs(units="V"),
+            "charge": xr.DataArray(
+                np.ones((5, 3)), dims=("x", "y"), coords={"x": x, "y": y}
+            ).assign_attrs(units="C/m^3"),
+            "current": xr.DataArray(2.5).assign_attrs(units="A"),
+            "surface_flux": xr.DataArray(np.zeros(4), dims=("surface",)).assign_attrs(
+                units="1/s"
+            ),
+        }
+
+    def keys(self) -> tuple[str, ...]:
+        return tuple(sorted(self.products))
+
+    def _read(self, name: str) -> xr.DataArray:
+        return self.products[name].rename(name)
+
+    @property
+    def attrs(self) -> dict:
+        return {
+            "frame": "cylindrical",
+            **plasma_data.provenance("plasma-data"),
+        }
+
+
+def test_a_steady_run_has_no_time_dimension(tmp_path: Path) -> None:
+    out = SteadyOutput()
+    result = out.evaluate("potential", x=0.5, y=0.25)
+    assert result.dims == ()
+    with pytest.raises(ValueError, match="steady"):
+        out.evaluate("potential", t=-1)
+    assert set(out.scalars.data_vars) == {"current"}
+    assert float(out.scalars.current) == 2.5
+    ds = out.dataset()
+    assert validate(ds) == []
+    assert "t" not in ds.dims and "t" not in ds.coords
+    assert set(ds.data_vars) == {"potential", "charge_density", "current"}
+    assert "surface_flux" not in ds
+    assert ds.attrs["frame"] == "cylindrical"
+    assert ds.charge_density.attrs["units"] == "C/m^3"
+    assert ds.potential.dims == ("x", "y")
+    path = out.to_netcdf(tmp_path / "steady.nc")
+    assert validate(read(path)) == []

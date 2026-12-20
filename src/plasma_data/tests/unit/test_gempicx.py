@@ -222,7 +222,7 @@ def test_read_gempicx_fields_maps_names_coordinates_and_units(tmp_path: Path) ->
     assert ds["e_field_x"].attrs["units"] == "V/m"
     assert ds["e_field_y"].attrs["units"] == "V/m"
     assert ds["b_field_z"].attrs["units"] == "T"
-    assert ds["rho"].attrs["units"] == "C/m^3"
+    assert ds["charge_density"].attrs["units"] == "C/m^3"
     assert ds["custom_field"].attrs["units"] == "1"
     xr.testing.assert_allclose(
         ds["potential"],
@@ -254,7 +254,7 @@ def test_read_gempicx_fields_maps_names_coordinates_and_units(tmp_path: Path) ->
     assert scaled["x"].values[-1] == pytest.approx(1.75 * 2.0)
     assert scaled["potential"].values[0, 0] == pytest.approx(4.0 * 5.0)
     assert scaled["e_field_x"].values[0, 0] == pytest.approx(1.0 * 5.0 / 2.0)
-    assert scaled["rho"].values[0, 0] == pytest.approx(2.0 * 13.0)
+    assert scaled["charge_density"].values[0, 0] == pytest.approx(2.0 * 13.0)
     assert scaled.attrs["time"] == pytest.approx(0.75)
     with pytest.raises(ValueError, match="centered"):
         read_gempicx_fields(path, centered="edges")
