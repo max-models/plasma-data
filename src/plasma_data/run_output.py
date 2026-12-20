@@ -35,7 +35,7 @@ else:
     xr = lazy_module("xarray")
 
 #: the dims a variable of the format has after ``t``
-FORMAT_DIMS = ("species", *AXES)
+FORMAT_DIMS = ("species", *AXES, "rho", "energy", "pitch")
 
 
 class RunOutput(ABC):
@@ -223,6 +223,9 @@ class RunOutput(ABC):
         for axis in AXES:
             if axis in ds.coords:
                 ds[axis].attrs["units"] = "m"
+        for dim, units in (("rho", "1"), ("energy", "eV"), ("pitch", "1")):
+            if dim in ds.coords:
+                ds[dim].attrs["units"] = units
         return ds
 
     def to_netcdf(self, path: str | Path, **kwargs: Any) -> Path:

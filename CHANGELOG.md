@@ -12,6 +12,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
   and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,
   `validate_mapped_grid`, `check_mapped_grid`, `write_mapped_grid` and `read_mapped_grid`.
+- Flux-surface profiles and fast-ion distributions in the output layout (`plasma_data.output`):
+  a dimensionless `rho` in `[0, 1]` as the spatial dimension of profiles (instead of `x, y, z`,
+  with no `frame` needed), optional `energy` (eV) and `pitch` (`v_parallel/v` in `[-1, 1]`) bin
+  dimensions with `rho_edge`, `energy_edge` and `pitch_edge` coordinates, categorical
+  `source`, `component`, `reaction` and `beamlet` dimensions, the fixed units of profile
+  variables (power density, birth rate, fast-ion density, pressure and current density, shell
+  volume, ...) and the distribution variable `f` on `(rho, energy, pitch)` [1/(m^3 eV)].
+  `validate` checks the new coordinates, ranges, units and the shared spatial grid.
 
 ## [0.1.0] - 2026-12-19
 
