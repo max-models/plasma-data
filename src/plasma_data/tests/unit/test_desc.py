@@ -270,3 +270,13 @@ def test_netcdf_round_trip(tmp_path: Path) -> None:
     xr.testing.assert_allclose(back, ev)
     assert back["|B|"].attrs["units"] == "T"
     assert back.attrs["Conventions"] == MAPPED_GRID_FORMAT
+
+
+def test_mapped_grid_without_conventions_is_upgraded() -> None:
+    ev = from_desc(desc_dataset())
+    plain = ev.copy()
+    plain.attrs = {"nfp": NFP}
+    upgraded = from_desc(plain)
+    assert upgraded.attrs["Conventions"] == MAPPED_GRID_FORMAT
+    assert validate_mapped_grid(upgraded) == []
+    assert upgraded.attrs["code"] == "plasma-plots"
