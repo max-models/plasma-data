@@ -5,6 +5,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
+  mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
+  `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
+  and logical or Cartesian marker samples. `mapped_grid(...)`, `mapped_marker_samples(...)`,
+  `validate_mapped_grid`, `check_mapped_grid`, `write_mapped_grid` and `read_mapped_grid`.
+
 ## [0.1.0] - 2026-12-19
 
 First release, as `plasma-data` (`import plasma_data`, the command `plasma-data`, the variables

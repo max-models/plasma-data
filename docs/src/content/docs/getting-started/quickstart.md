@@ -37,6 +37,45 @@ format), `check` raises a `FormatError` listing them, and `write` and `read` che
 dataset on the way to and from the file. The [Output format](/plasma-data/examples/output-format/)
 example builds a run with two species and marker samples.
 
+
+## Mapped grids
+
+Fields and markers on flux coordinates use the mapped-grid layout
+(`max-models-mapped-grid-1.0`): logical `rho`, `theta`, `zeta` dimensions (a subset),
+mapped `X`, `Y`, `Z` coordinates in metres, angle `period`s and `nfp`, vectors along
+`component`, and marker samples in logical or Cartesian positions:
+
+```python
+import numpy as np
+import plasma_data
+
+rho = np.linspace(0.0, 1.0, 5)
+theta = np.linspace(0.0, 2 * np.pi, 8, endpoint=False)
+r, t = np.meshgrid(rho, theta, indexing="ij")
+ds = plasma_data.mapped_grid(
+    {
+        "mod_B": (
+            ("rho", "theta"),
+            1.0 + 0.2 * r * np.cos(t),
+            {"label": r"$|B|$", "long_name": "magnetic field strength", "units": "T"},
+        )
+    },
+    rho=rho,
+    theta=theta,
+    position=(r * np.cos(t), r * np.sin(t), 0.0 * r),
+    attrs=plasma_data.provenance("plasma-data"),
+)
+assert plasma_data.validate_mapped_grid(ds) == []
+plasma_data.write_mapped_grid(ds, "grid.nc")
+back = plasma_data.read_mapped_grid("grid.nc")
+```
+
+`validate_mapped_grid` lists what a dataset gets wrong against the layout (dimension
+order, missing or malformed `X`, `Y`, `Z`, `rho` outside `[0, 1]`, angle periods,
+`nfp`, units and marker groups); `mapped_marker_samples` builds logical or Cartesian
+marker samples. The layout is documented in `plasma_data.mapped_grid` and plotted by
+`plasma-plots` (`.plasma.plot.slice(coords="physical", plane="RZ", ...)`).
+
 ## Field maps
 
 ```python
