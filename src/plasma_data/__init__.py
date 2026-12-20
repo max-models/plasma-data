@@ -14,6 +14,8 @@
   (:func:`~plasma_data.gvec.from_gvec`);
 - :mod:`plasma_data.polarfeec`: PolarFEEC's evaluation Datasets read into the mapped-grid
   layout (:func:`~plasma_data.polarfeec.from_polarfeec`);
+- :mod:`plasma_data.desc`: DESC's evaluation Datasets read into the mapped-grid layout
+  (:func:`~plasma_data.desc.from_desc`);
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
@@ -48,6 +50,7 @@ from plasma_data.beam_markers import (
     validate_beam_markers,
     write_beam_markers,
 )
+from plasma_data.desc import DESC_DIMS, DESC_POLOIDAL, from_desc, is_desc
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
 from plasma_data.gempicx import (
     GempicxOutput,
@@ -91,6 +94,8 @@ from plasma_data.struphy import from_struphy, is_struphy, to_struphy
 __all__ = [
     "AXES",
     "BEAM_MARKERS_FORMAT",
+    "DESC_DIMS",
+    "DESC_POLOIDAL",
     "ENERGY_COMPONENTS",
     "FIELD_MAP_FORMAT",
     "FORMAT",
@@ -116,6 +121,8 @@ __all__ = [
     "is_gvec",
     "is_polarfeec",
     "is_struphy",
+    "from_desc",
+    "is_desc",
     "kinetic_energy",
     "mapped_grid",
     "mapped_marker_samples",

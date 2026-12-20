@@ -15,6 +15,7 @@ products to and from it.
 ``component``  vector components ``x``, ``y``, ``z`` or logical indices ``0``, ``1``, ``2`` (optional)
 ``rho``        radial flux label in ``[0, 1]``, dimensionless
 ``theta``      poloidal angle in rad, with ``period = 2*pi``
+``theta_P``    PEST poloidal angle in rad, instead of ``theta``
 ``zeta``       toroidal angle in rad, with ``period = 2*pi/nfp`` (or ``2*pi``)
 ``eta1``       first logical coordinate of a mapped unit cube in ``[0, 1]``, dimensionless
 ``eta2``       second logical coordinate of a mapped unit cube in ``[0, 1]``, dimensionless
@@ -23,12 +24,14 @@ products to and from it.
 =============  ====================================================================
 
 A dataset uses one of two logical coordinate families: an ordered subset of flux
-coordinates ``(rho, theta, zeta)``, or an ordered subset of the logical unit-cube
+coordinates ``(rho, theta, zeta)`` (or ``theta_P`` in place of ``theta``), or an ordered
+subset of the logical unit-cube
 coordinates ``(eta1, eta2, eta3)`` used by Struphy (each in ``[0, 1]``, no periods).
 A 2-D polar disk has ``rho`` and ``theta``, a profile has ``rho`` alone. The two
 families are never mixed. Every grid variable's dimensions follow the order
-``(t, species, component, rho, theta, zeta)`` or ``(t, species, component, eta1,
-eta2, eta3)`` with the absent ones left out. The mapped physical position is the
+``(t, species, component, rho, theta, zeta)`` (``theta_P`` in place of ``theta`` on a
+PEST grid) or ``(t, species, component, eta1, eta2, eta3)`` with the absent ones left
+out. The mapped physical position is the
 coordinates ``X``, ``Y`` and ``Z`` in metres over the dataset's spatial dimensions.
 The number of field periods is the global attribute ``nfp``; the flux angle
 coordinates carry their ``period`` in radians.
@@ -83,6 +86,7 @@ Examples
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -103,6 +107,7 @@ __all__ = [
     "MAPPED_GRID_FORMAT",
     "MAPPED_LOGICAL",
     "MAPPED_SPATIAL",
+    "POLOIDAL_DIMENSIONS",
     "check_mapped_grid",
     "mapped_grid",
     "mapped_marker_samples",
@@ -120,17 +125,32 @@ MAPPED_SPATIAL = ("rho", "theta", "zeta")
 #: The logical unit-cube spatial dimensions of Struphy, in their order.
 MAPPED_LOGICAL = ("eta1", "eta2", "eta3")
 
+#: The possible poloidal dimensions of a flux-coordinate grid: DESC's angle, or the PEST angle.
+POLOIDAL_DIMENSIONS = ("theta", "theta_P")
+
 #: The logical coordinate families, each in canonical spatial order.
 _FAMILIES = (MAPPED_SPATIAL, MAPPED_LOGICAL)
-_SPATIAL_NAMES = frozenset(dim for family in _FAMILIES for dim in family)
+_SPATIAL_NAMES = frozenset(
+    (*MAPPED_SPATIAL, *POLOIDAL_DIMENSIONS, *MAPPED_LOGICAL)
+)
 
 #: The canonical order of every grid variable's dimensions.
-_CANONICAL = ("t", "species", "component", *MAPPED_SPATIAL, *MAPPED_LOGICAL)
+_CANONICAL = (
+    "t",
+    "species",
+    "component",
+    "rho",
+    "theta",
+    "theta_P",
+    "zeta",
+    *MAPPED_LOGICAL,
+)
 
 _COORDINATE_UNITS = {
     "t": "s",
     "rho": "1",
     "theta": "rad",
+    "theta_P": "rad",
     "zeta": "rad",
     "eta1": "1",
     "eta2": "1",
@@ -141,6 +161,7 @@ _LABELS = {
     "t": ("time", r"$t$"),
     "rho": ("normalized toroidal flux radius", r"$\rho$"),
     "theta": ("poloidal angle", r"$\theta$"),
+    "theta_P": ("PEST poloidal angle", r"$\theta_P$"),
     "zeta": ("toroidal angle", r"$\zeta$"),
     "eta1": ("logical coordinate 1", r"$\eta_1$"),
     "eta2": ("logical coordinate 2", r"$\eta_2$"),
@@ -187,9 +208,20 @@ _VELOCITIES = ("sample_vx", "sample_vy", "sample_vz")
 _COMPONENTS = (("x", "y", "z"), ("0", "1", "2"))
 
 
+def _flux_dimensions(names: set[str]) -> tuple[str, ...]:
+    """Return the flux coordinates present in ``names``, in their canonical order."""
+    poloidal = [dim for dim in POLOIDAL_DIMENSIONS if dim in names]
+    if len(poloidal) > 1:
+        raise ValueError(
+            "use either the poloidal dimension 'theta' or 'theta_P', not both"
+        )
+    poloidal_dim = poloidal[0] if poloidal else "theta"
+    return tuple(dim for dim in ("rho", poloidal_dim, "zeta") if dim in names)
+
+
 def _family_from_names(names: set[str]) -> tuple[str, ...]:
     """Return the single logical family present in ``names``, or ``()`` if none."""
-    flux = tuple(dim for dim in MAPPED_SPATIAL if dim in names)
+    flux = _flux_dimensions(names)
     logical = tuple(dim for dim in MAPPED_LOGICAL if dim in names)
     if flux and logical:
         raise ValueError(
@@ -198,6 +230,11 @@ def _family_from_names(names: set[str]) -> tuple[str, ...]:
             f"got {(*flux, *logical)}"
         )
     return flux or logical
+
+
+def _poloidal_dimension(dims) -> str:
+    """Return the poloidal dimension of ``dims``: ``theta_P`` if present, else ``theta``."""
+    return "theta_P" if "theta_P" in dims else "theta"
 
 
 def _spatial_dims(ds: xr.Dataset) -> tuple[str, ...]:
@@ -237,7 +274,7 @@ def _spatial_shape(
 
 
 def _angle_period(angle: str, nfp: int | None) -> float:
-    """Return the period of ``theta`` or ``zeta`` in radians."""
+    """Return the period of ``theta``, ``theta_P`` or ``zeta`` in radians."""
     if angle == "zeta" and nfp is not None:
         return 2 * np.pi / nfp
     return 2 * np.pi
@@ -347,8 +384,8 @@ def _validate_angles(ds: xr.Dataset) -> list[str]:
             )
         else:
             nfp = int(raw_nfp)
-    for angle in ("theta", "zeta"):
-        if angle not in ds.dims or angle not in ds.coords:
+    for angle in ("theta", "theta_P", "zeta"):
+        if angle not in ds.coords:
             continue
         expected = _angle_period(angle, nfp)
         period = ds[angle].attrs.get("period")
@@ -395,12 +432,16 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
     if require_provenance:
         problems.extend(_validate_provenance(attrs))
 
+    if "theta" in ds.dims and "theta_P" in ds.dims:
+        problems.append(
+            "dimensions use both 'theta' and 'theta_P'; keep one poloidal angle"
+        )
     allowed_dims = set(_CANONICAL) | {"sample"}
     unknown = {str(dim) for dim in ds.dims} - allowed_dims
     if unknown:
         problems.append(f"unknown dimensions {sorted(unknown)}")
     dim_names = {str(dim) for dim in ds.dims}
-    flux_dims = [dim for dim in MAPPED_SPATIAL if dim in dim_names]
+    flux_dims = [dim for dim in ("rho", "theta", "theta_P", "zeta") if dim in dim_names]
     logical_dims = [dim for dim in MAPPED_LOGICAL if dim in dim_names]
     if flux_dims and logical_dims:
         problems.append(
@@ -483,9 +524,10 @@ def validate_mapped_grid(ds: xr.Dataset, require_provenance: bool = True) -> lis
                 f"{variable_name}: spatial dims {dims} are not a subset of {spatial}"
             )
         if dims != tuple(dim for dim in _CANONICAL if dim in dims):
+            poloidal = _poloidal_dimension(ds.dims)
             problems.append(
                 f"{variable_name}: dims {dims} are not in the order "
-                "(t, species, component, rho, theta, zeta) or "
+                f"(t, species, component, rho, {poloidal}, zeta) or "
                 "(t, species, component, eta1, eta2, eta3)"
             )
     problems.extend(_validate_markers(ds))
@@ -538,6 +580,7 @@ def mapped_grid(
     samples: xr.Dataset | None = None,
     component: Sequence[str | int] = ("x", "y", "z"),
     attrs: Mapping[str, Any] | None = None,
+    theta_P: Any = None,
 ) -> xr.Dataset:
     """Build a Dataset in the mapped-grid layout and check it.
 
@@ -547,7 +590,7 @@ def mapped_grid(
         The grid variables: a DataArray, or ``(dims, values)``, or
         ``(dims, values, attrs)``. Dims follow ``(t, species, component, rho,
         theta, zeta)`` or ``(t, species, component, eta1, eta2, eta3)`` with
-        absent ones left out.
+        absent ones left out; on a PEST grid ``theta_P`` takes the place of ``theta``.
     t : array_like, optional
         The time coordinate in s, when a variable has the ``t`` dimension.
     species : sequence of str, optional
@@ -556,14 +599,17 @@ def mapped_grid(
         Flux coordinates in use: ``rho`` in ``[0, 1]``, the angles in rad. Each
         spatial dim used by a variable needs its coordinate. Do not mix with
         ``eta1``, ``eta2``, ``eta3``.
+    theta_P : array_like, optional
+        The PEST poloidal angles in rad, for a grid whose poloidal dimension is
+        ``theta_P``; use it instead of ``theta``.
     eta1, eta2, eta3 : array_like, optional
         Logical unit-cube coordinates (Struphy's convention), each in ``[0, 1]``
         and dimensionless. Each spatial dim used by a variable needs its
         coordinate. Do not mix with ``rho``, ``theta``, ``zeta``.
     position : sequence of three array_like, optional
         The Cartesian position ``(X, Y, Z)`` in m over all spatial dims, in the
-        order of the spatial dims in use (``rho, theta, zeta`` or ``eta1, eta2,
-        eta3``).
+        order of the spatial dims in use (``rho, theta`` or ``rho, theta_P``,
+        ``zeta`` or ``eta1, eta2, eta3``).
     nfp : int, optional
         The number of field periods, stored as the attribute ``nfp``; it sets the
         period of ``zeta`` to ``2*pi/nfp``.
@@ -589,16 +635,18 @@ def mapped_grid(
     ValueError
         If a coordinate is missing or the dataset does not follow the layout.
     """
+    if theta is not None and theta_P is not None:
+        raise ValueError("pass either theta or theta_P, not both")
+    supplied = [("rho", rho)]
+    if theta_P is not None:
+        supplied.append(("theta_P", theta_P))
+    else:
+        supplied.append(("theta", theta))
+    supplied.append(("zeta", zeta))
+    supplied.extend((("eta1", eta1), ("eta2", eta2), ("eta3", eta3)))
     coords_supplied = {
         name: np.asarray(value, dtype=float)
-        for name, value in (
-            ("rho", rho),
-            ("theta", theta),
-            ("zeta", zeta),
-            ("eta1", eta1),
-            ("eta2", eta2),
-            ("eta3", eta3),
-        )
+        for name, value in supplied
         if value is not None
     }
     spatial, shape = _spatial_shape(variables, coords_supplied)
@@ -646,7 +694,7 @@ def mapped_grid(
             "long_name": _LABELS[dim][0],
             "label": _LABELS[dim][1],
         }
-        if dim in ("theta", "zeta"):
+        if dim in ("theta", "theta_P", "zeta"):
             defaults["period"] = _angle_period(dim, nfp)
         coords[dim] = (dim, values, defaults)
 
@@ -813,6 +861,35 @@ def _encodable(attrs: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: Characters netCDF allows in a variable name without escaping (letters, digits and these).
+_NETCDF_SAFE = re.compile(r"[^A-Za-z0-9_.+-]")
+
+
+def _netcdf_names(ds: xr.Dataset) -> tuple[dict[str, str], dict[str, str]]:
+    """Return the ``(old, new)`` and ``(new, old)`` maps for netCDF-safe variable names.
+
+    Names netCDF rejects, such as DESC's ``"|B|"``, are replaced in order; the mapping is
+    stored in the file's global attributes and undone by :func:`read_mapped_grid`.
+    """
+    taken = {str(name) for name in (*ds.coords, *ds.data_vars, *ds.dims)}
+    rename: dict[str, str] = {}
+    restore: dict[str, str] = {}
+    for name in ds.data_vars:
+        text = str(name)
+        if _NETCDF_SAFE.search(text) is None:
+            continue
+        safe = _NETCDF_SAFE.sub("_", text)
+        candidate = safe
+        index = 1
+        while candidate in taken:
+            candidate = f"{safe}_{index}"
+            index += 1
+        taken.add(candidate)
+        rename[text] = candidate
+        restore[candidate] = text
+    return rename, restore
+
+
 def write_mapped_grid(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
     """Check ``ds`` and write it to the netCDF file ``path``.
 
@@ -834,6 +911,10 @@ def write_mapped_grid(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
     path = Path(path)
     out = ds.copy()
     out.attrs = _encodable(ds.attrs)
+    rename, restore = _netcdf_names(out)
+    if rename:
+        out = out.rename(rename)
+        out.attrs["_mapped_grid_names"] = json.dumps(restore, sort_keys=True)
     out.to_netcdf(path, **kwargs)
     return path
 
@@ -855,4 +936,8 @@ def read_mapped_grid(path: str | Path, **kwargs: Any) -> xr.Dataset:
     """
     with xr.open_dataset(path, **kwargs) as opened:
         ds = opened.load()
+    names = ds.attrs.pop("_mapped_grid_names", None)
+    if isinstance(names, str):
+        restore = json.loads(names)
+        ds = ds.rename({safe: original for safe, original in restore.items()})
     return check_mapped_grid(ds)
