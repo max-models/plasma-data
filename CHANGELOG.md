@@ -7,6 +7,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.gempicx`: GEMPICX's diagnostics in the shared layouts. `read_gempicx_fields`
+  reads a full-diagnostics AMReX field plotfile as a snapshot of the output layout, mapping
+  `phi` to `potential`, `Ex`/`Ey`/`Ez` to `e_field_x`/`e_field_y`/`e_field_z` and
+  `Bx`/`By`/`Bz` to `b_field_x`/`b_field_y`/`b_field_z` (other fields keep their names or a
+  sanitized one; `rho` stays GEMPICX's charge density). `read_gempicx_particles` reads the
+  pure-SoA species binaries of a particle plotfile as `sample_*` marker samples over
+  `(species, sample)`, padded per species, with species masses and charges from the job info
+  or the caller. `read_gempicx_reduced` reads reduced-diagnostics text files as scalar time
+  series over `t` with units parsed from the header and friendly names for the known columns.
+  `GempicxOutput` (a `RunOutput`) and `read_gempicx_run` combine a run's field and particle
+  plotfiles and reduced diagnostics into one dataset; `GempicxUnits` gives the SI scale of
+  each code unit, with the derived velocity and electric-field scales.
 - `max-models-mapped-grid-1.0` (`plasma_data.mapped_grid`): fields and markers on structured
   mapped grids such as PolarFEEC's `(rho, theta, zeta)` flux coordinates, with mapped `X`, `Y`,
   `Z` coordinates, angle `period`s and `nfp`, Cartesian vector components, quadrature weights
