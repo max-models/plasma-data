@@ -16,7 +16,8 @@
   velocities, particles per second, charge states, beamlets) and the placement of a
   beamline in a machine (:class:`~plasma_data.beam_markers.Placement`);
 - :mod:`plasma_data.openpmd`: the beam markers and the marker samples as openPMD files, for
-  the codes that read openPMD (ImpactX, WarpX), imported as a submodule;
+  the codes that read openPMD (ImpactX, WarpX), and WarpX's openPMD diagnostics read as the
+  output layout (``output_from_openpmd``), imported as a submodule;
 - :mod:`plasma_data.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
 - :mod:`plasma_data.catalog`: a catalogue of simulation runs (records in git, files in a

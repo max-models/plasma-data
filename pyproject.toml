@@ -34,8 +34,9 @@ dependencies = [
 optional-dependencies.analysis = [ "plasma-plots>=0.3.0" ]
 # plasma_data.catalog: the run table (search) and its Parquet file (build_table)
 optional-dependencies.catalog = [ "pandas", "pyarrow" ]
-# plasma_data.openpmd: the markers as openPMD files in HDF5
+# plasma_data.openpmd: the markers as openPMD files in HDF5, and ADIOS2 files converted
 optional-dependencies.openpmd = [ "h5py" ]
+optional-dependencies.adios2 = [ "openpmd-api; python_version>='3.11'" ]
 optional-dependencies.dev = [
   "jupyterlab",
   "pre-commit",

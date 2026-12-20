@@ -1,23 +1,29 @@
-r"""openPMD files of plasma-data's markers, for the codes that read openPMD.
+r"""openPMD files of plasma-data's markers, and WarpX output as the output layout.
 
 `openPMD <https://www.openpmd.org>`_ is the file standard of WarpX, ImpactX, PIConGPU
 and other particle-in-cell and tracking codes. This module writes plasma-data's two marker
-layouts as openPMD 1.1.0 particle species in HDF5, and reads them back:
+layouts as openPMD 1.1.0 particle species in HDF5, reads them back, and reads WarpX's
+openPMD diagnostics (fields and particles) into the output layout:
 
 - :func:`beam_markers_to_openpmd` and :func:`beam_markers_from_openpmd`: beam markers
   (:mod:`plasma_data.beam_markers`), one openPMD species per charge state, in one iteration;
 - :func:`samples_to_openpmd` and :func:`samples_from_openpmd`: the marker samples of the
   output layout (``sample_*`` on ``(t, species, sample)``, :mod:`plasma_data.output`), one
   openPMD species per species and one iteration per record of ``t``;
+- :func:`output_from_openpmd`: fields and particles of an openPMD series (in particular
+  WarpX's diagnostics, group-based or file-based HDF5, and ADIOS2 when openPMD-api is
+  installed) as the output layout: ``phi`` as ``potential``, ``E`` and ``B`` as
+  ``e_field_*`` and ``b_field_*``, the component axes and grid axes mapped to the
+  layout's ``x, y, z``, and the particles as its marker samples;
 - :func:`beam_markers_to_impactx` and :func:`beam_markers_from_impactx`: beam markers in
   the layout ImpactX loads a beam from and writes its beam monitors in (the phase space
   relative to a reference particle, normalised momenta), the hand-off to ImpactX and
   back.
 
 The files are written with h5py (``uv pip install "plasma-data[openpmd]"``), with no
-dependency on openPMD-api; ADIOS2 files are made from them with openPMD-api's
-``openpmd-pipe``. Only particles go to openPMD: the meshes of the output layout stay
-netCDF.
+dependency on openPMD-api; ADIOS2 files are converted with openPMD-api's
+``openpmd-pipe``. Only particles go to openPMD from plasma-data: the meshes of the output
+layout stay netCDF.
 
 **Records.** Every species has ``position`` (m) with a zero ``positionOffset``,
 ``momentum`` (kg m/s), ``weighting`` (real particles per macroparticle), ``charge``
@@ -54,11 +60,15 @@ Examples
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import subprocess
+import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import scope_profiler as sp
@@ -72,7 +82,7 @@ from plasma_data.beam_markers import (
     marker_mass,
     state_mass,
 )
-from plasma_data.output import FORMAT, check
+from plasma_data.output import FORMAT, check, provenance
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -88,6 +98,7 @@ __all__ = [
     "beam_markers_to_impactx",
     "beam_markers_to_openpmd",
     "charge_number",
+    "output_from_openpmd",
     "samples_from_openpmd",
     "samples_to_openpmd",
 ]
@@ -101,6 +112,24 @@ ELEMENTARY_CHARGE = 1.602176634e-19
 _SPEED_OF_LIGHT = 299792458.0
 _BASE_PATH = "/data/%T/"
 _PARTICLES = "particles"
+#: The extensions of ADIOS2 files (directories, in fact).
+ADIOS2_SUFFIXES = (".bp", ".bp4", ".bp5")
+
+#: The SI base units in openPMD's ``unitDimension`` order.
+_BASE_UNITS = ("m", "kg", "s", "A", "K", "mol", "cd")
+#: Names of common derived units, by their ``unitDimension``.
+_DERIVED_UNITS: dict[tuple[int, ...], str] = {
+    (1, 1, -3, -1, 0, 0, 0): "V/m",
+    (2, 1, -3, -1, 0, 0, 0): "V",
+    (0, 1, -2, -1, 0, 0, 0): "T",
+    (0, 0, 1, 1, 0, 0, 0): "C",
+    (-3, 0, 1, 1, 0, 0, 0): "C/m^3",
+    (-2, 0, 0, 1, 0, 0, 0): "A/m^2",
+    (2, 1, -2, 0, 0, 0, 0): "J",
+    (1, 1, -1, 0, 0, 0, 0): "kg m/s",
+    (1, 0, -1, 0, 0, 0, 0): "m/s",
+    (-3, 0, 0, 0, 0, 0, 0): "1/m^3",
+}
 
 #: The powers of (length, mass, time, current, temperature, amount, luminosity).
 _DIMENSIONS = {
@@ -224,6 +253,55 @@ def _value(value: Any) -> Any:
     if isinstance(value, np.generic):
         return value.item()
     return value
+
+
+def _text(value: Any) -> str:
+    """Return an HDF5 attribute or value as a string."""
+    if value is None:
+        return ""
+    value = _value(value)
+    if isinstance(value, (list, tuple)):
+        return "" if not value else str(value[0])
+    return str(value)
+
+
+def _texts(value: Any) -> list[str]:
+    """Return an HDF5 attribute holding a list of strings (or ``;``-separated text)."""
+    if value is None:
+        return []
+    value = _value(value)
+    if isinstance(value, (str, bytes, np.bytes_)):
+        text = _text(value)
+        return [part for part in text.split(";") if part] if ";" in text else [text]
+    return [_text(item) for item in np.atleast_1d(value)]
+
+
+def _units_of(dimension: Any) -> str:
+    """Return the units of an openPMD ``unitDimension``."""
+    powers = tuple(int(round(float(p))) for p in np.atleast_1d(dimension))
+    powers = (powers + (0,) * 7)[:7]
+    if powers in _DERIVED_UNITS:
+        return _DERIVED_UNITS[powers]
+    if not any(powers):
+        return "1"
+    parts = [
+        unit if power == 1 else f"{unit}^{power}"
+        for unit, power in sorted(
+            zip(_BASE_UNITS, powers, strict=True), key=lambda item: item[1] < 0
+        )
+        if power
+    ]
+    return " ".join(parts)
+
+
+def _particle_ids(values: np.ndarray) -> np.ndarray:
+    """Return particle ids, unpacking AMReX's idcpu (WarpX and ImpactX pack the CPU)."""
+    values = np.asarray(values, dtype=np.uint64)
+    if values.size and values.max() >= np.uint64(1 << 63):
+        return ((values >> np.uint64(24)) & np.uint64((1 << 40) - 1)).astype(
+            np.int64
+        ) - (1 << 39)
+    return values.astype(np.int64)
 
 
 def _velocity(momentum: np.ndarray, mass: float | np.ndarray) -> np.ndarray:
@@ -409,6 +487,7 @@ def _read_species(species) -> dict[str, Any]:
     if mass is None:
         raise FormatError(f"{species.name}: no mass")
     weighting = _read_scalar(species, "weighting", count)
+    ids = _read_scalar(species, "id", count)
     return {
         "count": count,
         "position": position,
@@ -416,7 +495,7 @@ def _read_species(species) -> dict[str, Any]:
         "mass": np.asarray(mass, dtype=float),
         "charge": _read_scalar(species, "charge", count),
         "weighting": None if weighting is None else weighting.astype(float),
-        "id": _read_scalar(species, "id", count),
+        "id": None if ids is None else _particle_ids(ids),
         "rate": _read_scalar(species, "rate", count),
         "beamlet": _read_scalar(species, "beamlet", count),
         "attrs": {key: _value(value) for key, value in species.attrs.items()},
@@ -471,6 +550,204 @@ def _layout_attributes(h5) -> dict[str, Any]:
         for key, value in h5.attrs.items()
         if key not in _OPENPMD_ROOT and key not in _OWN_ROOT
     }
+
+
+def _pattern(text: str) -> tuple[re.Pattern[str], str]:
+    """Return a regular expression matching an iteration's file name (``%T``, ``%06T``)."""
+    match = re.search(r"%0?(\d*)T", text)
+    if match is None:
+        raise FormatError(f"{text!r} has no %T for the iteration number")
+    return (
+        re.compile(
+            re.escape(text[: match.start()])
+            + r"(\d+)"
+            + re.escape(text[match.end() :])
+            + "$"
+        ),
+        text,
+    )
+
+
+def _matching(folder: Path, name: str) -> list[Path]:
+    """Return the files in ``folder`` matching the series' file name pattern."""
+    regex, _ = _pattern(name)
+    files = sorted(entry for entry in folder.iterdir() if regex.match(entry.name))
+    if not files:
+        raise FileNotFoundError(f"no files match {folder / name}")
+    return files
+
+
+def _adios2_to_hdf5(text: str, folder: Path) -> Path:
+    """Convert an ADIOS2 series to one HDF5 file in ``folder`` with openpmd-pipe."""
+    if importlib.util.find_spec("openpmd_api") is None:
+        raise ImportError(
+            f"{text} is an ADIOS2 openPMD file; reading it needs openPMD-api "
+            '(uv pip install "plasma-data[adios2]"), or convert it to HDF5 first '
+            "with openpmd-pipe"
+        )
+    target = folder / "series.h5"
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "openpmd_api.pipe",
+            "--infile",
+            text,
+            "--outfile",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0 or not target.exists():
+        message = (done.stderr or done.stdout).strip().splitlines()[-3:]
+        raise FormatError(
+            f"cannot convert the ADIOS2 file {text} with openpmd-pipe: "
+            + " ".join(message)
+        )
+    return target
+
+
+class _Series:
+    """The iterations of an openPMD series: ``{number: (file, group path)}``.
+
+    A path can be one HDF5 file (group-based or one file of a file-based series), a
+    directory holding the files, a file pattern with ``%T`` (``"diag/openpmd_%06T.h5"``),
+    or an ADIOS2 file (``.bp``, ``.bp4``, ``.bp5``; converted with openpmd-pipe when
+    openPMD-api is installed).
+    """
+
+    def _from_file(self, file: Path) -> list[Path]:
+        h5py = _h5py()
+        with h5py.File(file, "r") as h5:
+            if "openPMD" not in h5.attrs:
+                raise FormatError(
+                    f"{file} is not an openPMD file (no openPMD attribute)"
+                )
+            encoding = _text(h5.attrs.get("iterationEncoding", "groupBased"))
+            form = _text(h5.attrs.get("iterationFormat", ""))
+        if encoding == "variableBased":
+            raise FormatError(
+                f"{file}: variable-based iteration encoding is not read here"
+            )
+        if encoding == "fileBased" and "%" in form:
+            name = Path(form).name
+            if not Path(name).suffix:  # openPMD-api writes the pattern without one
+                name += file.suffix
+            return _matching(file.parent, name)
+        if encoding not in ("groupBased", "fileBased"):
+            raise FormatError(f"{file}: unknown iteration encoding {encoding!r}")
+        return [file]
+
+    def __init__(self, path: str | Path) -> None:
+        h5py = _h5py()
+        self._temp: tempfile.TemporaryDirectory | None = None
+        self.path = path
+        text = str(path)
+        clean = text.rstrip("/")
+        adios_path: str | None = None
+        if clean.endswith(ADIOS2_SUFFIXES):
+            adios_path = clean
+        elif Path(clean).is_dir() and not any(Path(clean).glob("*.h5")):
+            entries = sorted(
+                entry
+                for entry in Path(clean).iterdir()
+                if entry.name.endswith(ADIOS2_SUFFIXES)
+            )
+            if entries:
+                first = entries[0]
+                suffix = next(
+                    ending for ending in ADIOS2_SUFFIXES if first.name.endswith(ending)
+                )
+                stem = first.name[: -len(suffix)]
+                match = re.search(r"(\d+)$", stem)
+                if len(entries) == 1 or match is None:
+                    adios_path = str(first)
+                else:
+                    adios_path = str(
+                        first.parent
+                        / (stem[: match.start()] + f"%0{len(match.group(1))}T" + suffix)
+                    )
+        if adios_path is not None:
+            # the HDF5 copy lives as long as the series
+            self._temp = tempfile.TemporaryDirectory(prefix="plasma_data_openpmd_")
+            text = str(_adios2_to_hdf5(adios_path, Path(self._temp.name)))
+        if "%" in Path(text).name:
+            files = _matching(Path(text).parent, Path(text).name)
+        elif Path(text).is_dir():
+            candidates = sorted(Path(text).glob("*.h5"))
+            if not candidates:
+                raise FileNotFoundError(f"no .h5 files in {text}")
+            files = self._from_file(candidates[0])
+        else:
+            files = self._from_file(Path(text))
+        self.iterations: dict[int, tuple[Path, str]] = {}
+        for index, file in enumerate(files):
+            with h5py.File(file, "r") as h5:
+                if "openPMD" not in h5.attrs:
+                    raise FormatError(
+                        f"{file} is not an openPMD file (no openPMD attribute)"
+                    )
+                base = _text(h5.attrs.get("basePath", _BASE_PATH))
+                if index == 0:
+                    self.root_attrs = {
+                        key: _value(value) for key, value in h5.attrs.items()
+                    }
+                    self.layout_attrs = _layout_attributes(h5)
+                    self.particles_path = _text(
+                        h5.attrs.get("particlesPath", f"{_PARTICLES}/")
+                    )
+                    self.meshes_path = _text(h5.attrs.get("meshesPath", "meshes/"))
+                root = base.split("%T")[0]
+                for name in cast(Any, h5.get(root, {})):
+                    if str(name).isdigit():
+                        group = base.replace("%T", str(name))
+                        self.iterations[int(name)] = (file, group)
+        if not self.iterations:
+            raise FormatError(f"{path} holds no iterations")
+        self.iterations = dict(sorted(self.iterations.items()))
+
+    def __del__(self) -> None:  # pragma: no cover - cleanup on early exits
+        temp = getattr(self, "_temp", None)
+        if temp is not None:
+            temp.cleanup()
+            self._temp = None
+
+    @property
+    def numbers(self) -> list[int]:
+        """Return the iteration numbers, in increasing order."""
+        return list(self.iterations)
+
+    def select(self, iteration: int | Sequence[int] | None) -> list[int]:
+        """Return the iteration numbers selected by an index, a sequence or all."""
+        numbers = self.numbers
+        if iteration is None:
+            return numbers
+        if isinstance(iteration, (int, np.integer)):
+            index = int(cast(Any, iteration))
+            if index in self.iterations:
+                return [index]
+            if index < 0 and -index <= len(numbers):
+                return [numbers[index]]
+            raise KeyError(f"no iteration {iteration}; the file has {numbers}")
+        return [
+            n for item in cast(Sequence[int], iteration) for n in self.select(int(item))
+        ]
+
+    def number(self, iteration: int | None) -> int:
+        """Return one iteration number (default: the last one)."""
+        if iteration is None:
+            return self.numbers[-1]
+        return self.select(iteration)[0]
+
+    def __enter__(self) -> _Series:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._temp is not None:
+            self._temp.cleanup()
+            self._temp = None
 
 
 def _charge_numbers(states: Sequence[str], charges: Mapping[str, int] | None) -> dict:
@@ -575,7 +852,9 @@ def beam_markers_from_openpmd(
     Parameters
     ----------
     path : str or Path
-        A group-based openPMD file in HDF5.
+        An openPMD series in HDF5: a group-based file, one file of a file-based
+        series, the folder holding it, or a pattern with ``%T``; ADIOS2 files are
+        converted when openPMD-api is installed.
     species : str or sequence of str, optional
         The species to read; default all.
     iteration : int, optional
@@ -601,17 +880,22 @@ def beam_markers_from_openpmd(
     """
     h5py = _h5py()
     wanted = [species] if isinstance(species, str) else species
-    with h5py.File(path, "r") as h5:
-        _, group = _open_iteration(h5, iteration)
-        attrs = _layout_attributes(h5)
-        stored = h5.attrs.get("markerDuration")
-        particles = _particles(h5, group)
-        names = [] if particles is None else list(particles)
-        if wanted is not None:
-            names = [name for name in names if name in wanted]
-        if particles is None or not names:
-            raise FormatError(f"{path} has no particles of species {wanted or 'any'}")
-        parts = [_read_species(particles[name]) for name in names]
+    with _Series(path) as series:
+        number = series.number(iteration)
+        file, group_path = series.iterations[number]
+        attrs = series.layout_attrs
+        stored = series.root_attrs.get("markerDuration")
+        with h5py.File(file, "r") as h5:
+            group = cast(Any, h5[group_path])
+            particles = cast(Any, group.get(series.particles_path.rstrip("/")))
+            names = [] if particles is None else list(particles)
+            if wanted is not None:
+                names = [name for name in names if name in wanted]
+            if particles is None or not names:
+                raise FormatError(
+                    f"{path} has no particles of species {wanted or 'any'}"
+                )
+            parts = [_read_species(particles[name]) for name in names]
     duration = float(stored) if duration is None and stored is not None else duration
     positions, velocities, weights, states, ids, beamlets = [], [], [], [], [], []
     masses: dict[str, float] = {}
@@ -797,65 +1081,56 @@ def samples_to_openpmd(
     return path
 
 
-@sp.profile("plasma_data.samples_from_openpmd", tags=PROFILE_TAGS)
-def samples_from_openpmd(
+def _component_pairs(
+    parts: Sequence[Mapping[str, Any]],
+    kind: str,
+    component_map: Mapping[str, str] | None,
+) -> list[tuple[str, str]]:
+    """Return ``(source component, output axis)`` pairs for a vector of particle records."""
+    present = {axis for part in parts for axis in part[kind]}
+    inverse = {output: source for source, output in (component_map or {}).items()}
+    pairs = []
+    for output in AXES:
+        source = inverse.get(output, output)
+        if source in present:
+            pairs.append((source, output))
+    return pairs
+
+
+def _samples_from_series(
+    series: _Series,
     path: str | Path,
     *,
     species: str | Sequence[str] | None = None,
     num_samples: int | None = None,
+    iterations: int | Sequence[int] | None = None,
+    component_map: Mapping[str, str] | None = None,
 ) -> xr.Dataset:
-    """Read the particles of an openPMD file as the marker samples of the output layout.
-
-    Reads the files of :func:`samples_to_openpmd` back to the samples written, and the
-    particles of other codes: every iteration a record of ``t``, every species an
-    entry of ``species``, the markers along ``sample`` padded with ``sample_id = -1``
-    and NaN.
-
-    Parameters
-    ----------
-    path : str or Path
-        A group-based openPMD file in HDF5.
-    species : str or sequence of str, optional
-        The species to read; default all.
-    num_samples : int, optional
-        The length of ``sample``; default the file's, else the most markers of a
-        species in an iteration.
-
-    Returns
-    -------
-    xarray.Dataset
-        ``sample_<x|y|z>``, ``sample_v<x|y|z>``, ``sample_weight`` and, where the file
-        has ids, ``sample_id``, with the file's attributes (``mass`` and ``charge`` per
-        species).
-
-    Raises
-    ------
-    FormatError
-        When the file is not openPMD or has none of the species.
-    """
+    """Read the marker samples of the iterations ``iterations`` of ``series``."""
     h5py = _h5py()
     wanted = [species] if isinstance(species, str) else species
-    with h5py.File(path, "r") as h5:
-        if "openPMD" not in h5.attrs:
-            raise FormatError(f"{path} is not an openPMD file (no openPMD attribute)")
-        attrs = _layout_attributes(h5)
-        stored_names = h5.attrs.get("speciesNames")
-        stored_count = h5.attrs.get("sampleCount")
-        stored_dims = _value(h5.attrs.get("sampleDims", "t species sample")).split()
-        numbers = _iterations(h5)
-        frames = []
-        times = []
-        for number in numbers:
-            _, group = _open_iteration(h5, number)
-            time = float(group.attrs.get("time", 0.0))
-            times.append(time * float(group.attrs.get("timeUnitSI", 1.0)))
-            particles = _particles(h5, group)
-            present = {} if particles is None else {
-                name: _read_species(particles[name]) for name in particles
-            }  # fmt: skip
+    attrs = dict(series.layout_attrs)
+    stored_names = series.root_attrs.get("speciesNames")
+    stored_count = series.root_attrs.get("sampleCount")
+    stored_dims = _text(series.root_attrs.get("sampleDims", "t species sample")).split()
+    numbers = series.select(iterations)
+    frames = []
+    times = []
+    for number in numbers:
+        file, group_path = series.iterations[number]
+        with h5py.File(file, "r") as h5:
+            group = cast(Any, h5[group_path])
+            time = float(np.asarray(group.attrs.get("time", 0.0)))
+            times.append(time * float(np.asarray(group.attrs.get("timeUnitSI", 1.0))))
+            particles = cast(Any, group.get(series.particles_path.rstrip("/")))
+            present = (
+                {}
+                if particles is None
+                else {name: _read_species(particles[name]) for name in particles}
+            )
             frames.append(present)
     if stored_names is not None:
-        names = [str(name) for name in _value(stored_names)]
+        names = [str(name) for name in np.atleast_1d(_value(stored_names))]
     else:
         names = sorted({name for frame in frames for name in frame})
     if wanted is not None:
@@ -863,12 +1138,14 @@ def samples_from_openpmd(
     if not names:
         raise FormatError(f"{path} has no particles of species {wanted or 'any'}")
     parts = [frame[name] for frame in frames for name in names if name in frame]
-    positions = [c for c in AXES if any(c in part["position"] for part in parts)]
-    velocities = [c for c in AXES if any(c in part["momentum"] for part in parts)]
+    position_pairs = _component_pairs(parts, "position", component_map)
+    velocity_pairs = _component_pairs(parts, "momentum", component_map)
+    positions = [output for _, output in position_pairs]
+    velocities = [output for _, output in velocity_pairs]
     has_id = all(part["id"] is not None for part in parts)
     size = max((part["count"] for part in parts), default=0)
     if num_samples is None and stored_count is not None:
-        num_samples = int(stored_count)
+        num_samples = int(np.asarray(stored_count))
     size = size if num_samples is None else int(num_samples)
     shape = (len(frames), len(names), size)
     data = {f"sample_{c}": np.full(shape, np.nan) for c in positions}
@@ -887,14 +1164,21 @@ def samples_from_openpmd(
             mass[s] = part["mass"][0] if part["mass"].size else mass[s]
             if part["charge"] is not None and part["charge"].size:
                 charge[s] = part["charge"][0]
-            for c in positions:
-                if c in part["position"]:
-                    data[f"sample_{c}"][k, s, :count] = part["position"][c][:count]
-            if velocities and part["mass"].size:
-                momentum = np.vstack([part["momentum"].get(c, np.zeros(part["count"])) for c in velocities])  # fmt: skip
+            for source, output in position_pairs:
+                if source in part["position"]:
+                    data[f"sample_{output}"][k, s, :count] = part["position"][source][
+                        :count
+                    ]
+            if velocity_pairs and part["mass"].size:
+                momentum = np.vstack(
+                    [
+                        part["momentum"].get(source, np.zeros(part["count"]))
+                        for source, _ in velocity_pairs
+                    ]
+                )
                 velocity = _velocity(momentum, part["mass"])
-                for i, c in enumerate(velocities):
-                    data[f"sample_v{c}"][k, s, :count] = velocity[i, :count]
+                for i, (_, output) in enumerate(velocity_pairs):
+                    data[f"sample_v{output}"][k, s, :count] = velocity[i, :count]
             weighting = part["weighting"]
             if weighting is not None:
                 data["sample_weight"][k, s, :count] = weighting[:count]
@@ -926,6 +1210,495 @@ def samples_from_openpmd(
     return dataset
 
 
+@sp.profile("plasma_data.samples_from_openpmd", tags=PROFILE_TAGS)
+def samples_from_openpmd(
+    path: str | Path,
+    *,
+    species: str | Sequence[str] | None = None,
+    num_samples: int | None = None,
+    iterations: int | Sequence[int] | None = None,
+) -> xr.Dataset:
+    """Read the particles of an openPMD series as the marker samples of the output layout.
+
+    Reads the files of :func:`samples_to_openpmd` back to the samples written, and the
+    particles of other codes (WarpX's particle diagnostics included): every iteration a
+    record of ``t``, every species an entry of ``species``, the markers along ``sample``
+    padded with ``sample_id = -1`` and NaN.
+
+    Parameters
+    ----------
+    path : str or Path
+        An openPMD series in HDF5: a group-based file, one file of a file-based
+        series, the folder holding it, or a pattern with ``%T``; ADIOS2 files are
+        converted when openPMD-api is installed.
+    species : str or sequence of str, optional
+        The species to read; default all.
+    num_samples : int, optional
+        The length of ``sample``; default the file's, else the most markers of a
+        species in an iteration.
+    iterations : int or sequence of int, optional
+        The iterations to read (numbers, or negative indices counted from the last);
+        default all.
+
+    Returns
+    -------
+    xarray.Dataset
+        ``sample_<x|y|z>``, ``sample_v<x|y|z>``, ``sample_weight`` and, where the file
+        has ids, ``sample_id``, with the file's attributes (``mass`` and ``charge`` per
+        species).
+
+    Raises
+    ------
+    FormatError
+        When the file is not openPMD or has none of the species.
+    """
+    with _Series(path) as series:
+        return _samples_from_series(
+            series,
+            path,
+            species=species,
+            num_samples=num_samples,
+            iterations=iterations,
+        )
+
+
+# ------------------------------------------------------------ WarpX and meshes
+
+
+def _mode_sum(values: np.ndarray, theta: float) -> np.ndarray:
+    """Sum the azimuthal modes ``(2 M - 1, ...)`` of a thetaMode field at ``theta``."""
+    weights = [1.0]
+    for m in range(1, (values.shape[0] - 1) // 2 + 1):
+        weights += [np.cos(m * theta), np.sin(m * theta)]
+    if len(weights) != values.shape[0]:
+        raise FormatError(
+            f"thetaMode record has {values.shape[0]} modes, expected an odd number"
+        )
+    return np.tensordot(np.asarray(weights), values, axes=(0, 0))
+
+
+def _axis_mapping(labels: Sequence[str], geometry: str) -> tuple[dict[str, str], str]:
+    """Return ``{physical label: layout axis}`` and the layout frame of a mesh grid.
+
+    The output layout's spatial dims are a prefix of ``(x, y, z)``. WarpX's 1D Cartesian
+    grid runs along ``z`` and its 2D grid is the ``x-z`` plane, so those are mapped to
+    the layout's ``x`` and ``x, y``; a cylindrical (WarpX RZ ``thetaMode``) grid maps its
+    axial ``z`` to ``x`` and radial ``r`` to ``y``.
+    """
+    names = [str(label).lower() for label in labels]
+    geom = str(geometry).lower()
+    if geom in ("cylindrical", "thetamode") and set(names) <= {"r", "z", "t", "theta"}:
+        mapping = {"z": "x", "r": "y", "t": "z", "theta": "z", "p": "z"}
+        return mapping, "cylindrical"
+    if len(names) == 3:
+        return {axis: axis for axis in AXES}, "cartesian"
+    if len(names) == 2:
+        if set(names) == {"x", "y"}:
+            return {"x": "x", "y": "y", "z": "z"}, "cartesian"
+        if "x" in names:
+            other = names[1] if names[0] == "x" else names[0]
+            remaining = next(axis for axis in AXES if axis not in names)
+            return {"x": "x", other: "y", remaining: "z"}, "cartesian"
+        inactive = [axis for axis in AXES if axis not in names]
+        mapping = {names[0]: "x", names[1]: "y"}
+        for axis in inactive:
+            mapping[axis] = "z"
+        return mapping, "cartesian"
+    if len(names) == 1:
+        active = names[0]
+        remaining = [axis for axis in AXES if axis != active]
+        return {active: "x", remaining[0]: "y", remaining[1]: "z"}, "cartesian"
+    raise FormatError(f"cannot read a mesh grid with axes {names}")
+
+
+def _as_length(values: Any, count: int) -> np.ndarray:
+    """Return a grid attribute as a float array of ``count`` entries."""
+    array = np.atleast_1d(np.asarray(values, dtype=float))
+    if array.size == 1:
+        return np.full(count, float(array[0]))
+    if array.size != count:
+        raise FormatError(f"mesh attribute has {array.size} entries for {count} axes")
+    return array
+
+
+def _mesh_variables(
+    item: Any, record_name: str, theta: float
+) -> tuple[list[dict[str, Any]], str, dict[str, str]]:
+    """Return the output-layout variables of one openPMD mesh record."""
+    h5py = _h5py()
+    record_attrs = {key: _value(value) for key, value in item.attrs.items()}
+    if isinstance(item, h5py.Dataset) or "value" in record_attrs:
+        components: dict[str, Any] = {"": item}
+    else:
+        components = {str(name): item[name] for name in item}
+    order = _text(record_attrs.get("dataOrder", "C"))
+    labels = _texts(record_attrs.get("axisLabels", ()))
+    geometry = _text(record_attrs.get("geometry", "cartesian"))
+    if not labels:
+        raise FormatError(f"mesh record {record_name!r} has no axisLabels")
+    count = len(labels)
+    spacing = _as_length(record_attrs.get("gridSpacing", 1.0), count)
+    offset = _as_length(record_attrs.get("gridGlobalOffset", 0.0), count)
+    grid_unit = float(np.asarray(record_attrs.get("gridUnitSI", 1.0)))
+    if order == "F":
+        labels, spacing, offset = labels[::-1], spacing[::-1], offset[::-1]
+    axis_map, frame = _axis_mapping(labels, geometry)
+    record_units = _units_of(record_attrs.get("unitDimension", (0,) * 7))
+    variables = []
+    for component, data in components.items():
+        component_attrs = {key: _value(value) for key, value in data.attrs.items()}
+        position = _as_length(component_attrs.get("position", np.zeros(count)), count)
+        if order == "F":
+            position = position[::-1]
+        if isinstance(data, h5py.Dataset):
+            values = np.asarray(data[()], dtype=float)
+        elif "value" in component_attrs:
+            shape = tuple(int(n) for n in np.atleast_1d(component_attrs["shape"]))
+            values = np.full(shape, float(np.asarray(component_attrs["value"])))
+        else:
+            raise FormatError(f"mesh record {record_name!r} is not a dataset")
+        values = values * float(np.asarray(component_attrs.get("unitSI", 1.0)))
+        if order == "F":
+            values = np.transpose(values, axes=tuple(reversed(range(values.ndim))))
+        if geometry.lower() == "thetamode" and values.ndim == count + 1:
+            values = _mode_sum(values, float(theta))
+        if values.ndim != count:
+            raise FormatError(
+                f"mesh record {record_name!r} has {values.ndim} dims, "
+                f"expected {count} from its axisLabels {labels}"
+            )
+        mapped = [
+            axis_map.get(str(label).lower(), str(label).lower()) for label in labels
+        ]
+        canonical = tuple(axis for axis in AXES if axis in mapped)
+        if len(canonical) != count:
+            raise FormatError(
+                f"mesh record {record_name!r}: cannot map axes {labels} to the layout"
+            )
+        coords = {}
+        for index, label in enumerate(labels):
+            mapped_label = axis_map.get(str(label).lower(), str(label).lower())
+            coords[mapped_label] = (
+                offset[index]
+                + (np.arange(values.shape[index]) + position[index]) * spacing[index]
+            ) * grid_unit
+        values = np.transpose(values, [mapped.index(axis) for axis in canonical])
+        component_name = axis_map.get(str(component).lower(), str(component).lower())
+        if not component:
+            if record_name == "phi":
+                name, units = "potential", "V"
+                long_name = "electrostatic potential"
+            else:
+                name, units = record_name, record_units
+                long_name = record_name
+        else:
+            if record_name == "E":
+                name, units = f"e_field_{component_name}", "V/m"
+                long_name = f"electric field {component}"
+            elif record_name == "B":
+                name, units = f"b_field_{component_name}", "T"
+                long_name = f"magnetic field {component}"
+            elif record_name == "j":
+                name, units = f"j_{component_name}", record_units
+                long_name = f"current density {component}"
+            else:
+                name, units = f"{record_name}_{component_name}", record_units
+                long_name = f"{record_name} {component}"
+        variables.append(
+            {
+                "name": name,
+                "dims": canonical,
+                "coords": coords,
+                "values": values,
+                "attrs": {"units": units, "long_name": long_name},
+            }
+        )
+    return variables, frame, axis_map
+
+
+def _has_group(series: _Series, numbers: Sequence[int], attr: str) -> bool:
+    """Whether any of the iterations ``numbers`` has a non-empty group at ``attr``."""
+    h5py = _h5py()
+    path = getattr(series, attr).rstrip("/")
+    for number in numbers:
+        file, group_path = series.iterations[number]
+        with h5py.File(file, "r") as h5:
+            group = cast(Any, cast(Any, h5[group_path]).get(path))
+            if group is not None and len(group) > 0:
+                return True
+    return False
+
+
+def _meshes_from_series(
+    series: _Series,
+    iterations: int | Sequence[int] | None,
+    theta: float,
+) -> tuple[xr.Dataset, str, dict[str, str] | None]:
+    """Return the mesh records of the iterations as output-layout field variables."""
+    h5py = _h5py()
+    numbers = series.select(iterations)
+    times = []
+    collected: dict[str, dict[str, Any]] = {}
+    frames = set()
+    component_map: dict[str, str] | None = None
+    for k, number in enumerate(numbers):
+        file, group_path = series.iterations[number]
+        with h5py.File(file, "r") as h5:
+            group = cast(Any, h5[group_path])
+            time = float(np.asarray(group.attrs.get("time", 0.0))) * float(
+                np.asarray(group.attrs.get("timeUnitSI", 1.0))
+            )
+            times.append(time)
+            meshes = cast(Any, group.get(series.meshes_path.rstrip("/")))
+            if meshes is None or len(meshes) == 0:
+                raise FormatError(f"{series.path} has no meshes at iteration {number}")
+            for record_name in meshes:
+                variables, frame, axis_map = _mesh_variables(
+                    meshes[record_name], str(record_name), theta
+                )
+                frames.add(frame)
+                if component_map is None:
+                    component_map = axis_map
+                for variable in variables:
+                    name = variable["name"]
+                    entry = collected.setdefault(
+                        name,
+                        {
+                            "dims": variable["dims"],
+                            "coords": variable["coords"],
+                            "values": {},
+                            "attrs": variable["attrs"],
+                        },
+                    )
+                    if entry["dims"] != variable["dims"]:
+                        raise FormatError(
+                            f"{name}: changes its grid dims between iterations"
+                        )
+                    values = variable["values"]
+                    if any(
+                        not np.array_equal(
+                            entry["coords"][dim], variable["coords"][dim]
+                        )
+                        for dim in entry["dims"]
+                    ):
+                        array = xr.DataArray(
+                            values,
+                            dims=variable["dims"],
+                            coords=variable["coords"],
+                        )
+                        values = array.interp(entry["coords"]).values
+                    entry["values"][k] = values
+    if not collected:
+        raise FormatError(f"{series.path} has no meshes")
+    variables = {}
+    for name, entry in collected.items():
+        present = next(iter(entry["values"].values()))
+        shape = present.shape
+        stacked = np.stack(
+            [
+                entry["values"].get(k, np.full(shape, np.nan))
+                for k in range(len(numbers))
+            ],
+            axis=0,
+        )
+        dims = ("t", *entry["dims"])
+        coords = {
+            "t": ("t", np.asarray(times), {"units": "s", "long_name": "time"}),
+            **{
+                dim: (dim, entry["coords"][dim], {"units": "m"})
+                for dim in entry["dims"]
+            },
+        }
+        variables[name] = xr.DataArray(
+            stacked, dims=dims, coords=coords, attrs=entry["attrs"]
+        )
+    frame = "cylindrical" if "cylindrical" in frames else "cartesian"
+    return xr.Dataset(variables), frame, component_map
+
+
+def _warpx_particle_map(
+    series: _Series, numbers: Sequence[int]
+) -> dict[str, str] | None:
+    """Map WarpX particle components to the layout axes from their particle shape."""
+    h5py = _h5py()
+    path = series.particles_path.rstrip("/")
+    for number in numbers:
+        file, group_path = series.iterations[number]
+        with h5py.File(file, "r") as h5:
+            particles = cast(Any, cast(Any, h5[group_path]).get(path))
+            if particles is None:
+                continue
+            for name in particles:
+                shapes = cast(Any, particles[name]).attrs.get("particleShapes")
+                if shapes is None:
+                    continue
+                dimensions = np.asarray(shapes).size
+                if dimensions == 1:  # WarpX's 1D Cartesian grid runs along z
+                    return {"z": "x", "x": "y", "y": "z"}
+                if dimensions == 2:  # WarpX's 2D Cartesian grid is the x-z plane
+                    return {"x": "x", "z": "y", "y": "z"}
+                return None
+    return None
+
+
+def _particle_component_map(
+    software: str,
+    field_frame: str | None,
+    field_map: Mapping[str, str] | None,
+    series: _Series,
+    numbers: Sequence[int],
+) -> dict[str, str] | None:
+    """Return the particle component map consistent with the field grid's axes."""
+    if field_frame == "cylindrical":
+        return None
+    if field_frame == "cartesian" and field_map is not None:
+        return {key: value for key, value in field_map.items() if key in AXES}
+    if software.strip().lower() == "warpx":
+        return _warpx_particle_map(series, numbers)
+    return None
+
+
+@sp.profile("plasma_data.output_from_openpmd", tags=PROFILE_TAGS)
+def output_from_openpmd(
+    path: str | Path | None = None,
+    *,
+    particles: str | Path | None = None,
+    species: str | Sequence[str] | None = None,
+    iterations: int | Sequence[int] | None = None,
+    theta: float = 0.0,
+) -> xr.Dataset:
+    """Read an openPMD series (WarpX's diagnostics) as the output layout.
+
+    The fields of the series become the layout's variables: WarpX's ``phi`` is
+    ``potential``, its ``E`` and ``B`` vectors are ``e_field_<x|y|z>`` and
+    ``b_field_<x|y|z>``, and its other records keep their names with their openPMD
+    units. The grid's axes are mapped to the layout's ``(x, y, z)`` prefix (WarpX's 1D
+    grid along ``z`` to ``x``, its 2D ``x-z`` plane to ``x, y``, and its RZ
+    ``thetaMode`` grid to the cylindrical layout's axial ``x`` and radial ``y``, with
+    the modes summed at ``theta``); on Cartesian grids WarpX's particle components are
+    mapped with the same permutation so that samples line up with the field grid (on
+    cylindrical grids they are kept as stored). The species become the layout's marker
+    samples.
+
+    Parameters
+    ----------
+    path : str or Path, optional
+        The fields (or particles, or both) openPMD series: a group-based file, one
+        file of a file-based series, the folder holding it, or a pattern with ``%T``.
+        ADIOS2 files are converted when openPMD-api is installed.
+    particles : str or Path, optional
+        A separate particle-diagnostic series to read the marker samples from, when
+        the fields are in another series (WarpX's usual ``FieldDiagnostic`` and
+        ``ParticleDiagnostic``).
+    species : str or sequence of str, optional
+        The species to read; default all.
+    iterations : int or sequence of int, optional
+        The iterations to read (numbers, or negative indices counted from the last);
+        default all.
+    theta : float
+        For ``thetaMode`` (WarpX RZ) mesh records, the angle [rad] of the half plane
+        the azimuthal modes are summed in.
+
+    Returns
+    -------
+    xarray.Dataset
+        The output layout: fields and, where read, ``sample_*`` variables, with the
+        layout attributes, per-species masses and charges, and provenance.
+
+    Raises
+    ------
+    ValueError
+        When neither ``path`` nor ``particles`` is given.
+    FormatError
+        When the files are not openPMD or hold no meshes or particles.
+    """
+    if path is None and particles is None:
+        raise ValueError("pass a field series, a particle series, or both")
+    field_ds = None
+    particle_ds = None
+    frame = None
+    field_map: dict[str, str] | None = None
+    particle_map: dict[str, str] | None = None
+    root_attrs: dict[str, Any] = {}
+    layout_attrs: dict[str, Any] = {}
+    software = ""
+    if path is not None:
+        with _Series(path) as series:
+            numbers = series.select(iterations)
+            root_attrs = series.root_attrs
+            layout_attrs = dict(series.layout_attrs)
+            software = _text(root_attrs.get("software", ""))
+            has_meshes = _has_group(series, numbers, "meshes_path")
+            has_particles = _has_group(series, numbers, "particles_path")
+            if not has_meshes and not has_particles:
+                raise FormatError(f"{path} has no meshes or particles")
+            if has_meshes:
+                field_ds, frame, field_map = _meshes_from_series(
+                    series, iterations, theta
+                )
+            if particles is None and has_particles:
+                particle_map = _particle_component_map(
+                    software, frame, field_map, series, numbers
+                )
+                particle_ds = _samples_from_series(
+                    series,
+                    path,
+                    species=species,
+                    iterations=iterations,
+                    component_map=particle_map,
+                )
+    if particles is not None:
+        with _Series(particles) as series:
+            numbers = series.select(iterations)
+            if not _has_group(series, numbers, "particles_path"):
+                raise FormatError(
+                    f"{particles} has no particles at the selected iterations"
+                )
+            if not root_attrs:
+                root_attrs = series.root_attrs
+                layout_attrs = dict(series.layout_attrs)
+                software = _text(root_attrs.get("software", ""))
+            particle_map = _particle_component_map(
+                software, frame, field_map, series, numbers
+            )
+            particle_ds = _samples_from_series(
+                series,
+                particles,
+                species=species,
+                iterations=iterations,
+                component_map=particle_map,
+            )
+    datasets = [item for item in (field_ds, particle_ds) if item is not None]
+    if len(datasets) == 1:
+        dataset = datasets[0]
+    else:
+        dataset = xr.merge(datasets, join="outer", combine_attrs="override")
+    attrs = dict(layout_attrs)
+    if particle_ds is not None:
+        for key, value in particle_ds.attrs.items():
+            if key not in ("Conventions", "frame"):
+                attrs[key] = value
+        if frame is None:
+            frame = particle_ds.attrs.get("frame", "cartesian")
+    attrs["Conventions"] = FORMAT
+    attrs["frame"] = frame or "cartesian"
+    software = _text(root_attrs.get("software", "")) or "openPMD"
+    generated = provenance(software)
+    version = _text(root_attrs.get("softwareVersion", ""))
+    if version and version.lower() != "unknown":
+        generated["code_version"] = version
+    for key, value in generated.items():
+        if not isinstance(attrs.get(key), str):
+            attrs[key] = value
+    dataset.attrs = attrs
+    if "t" in dataset.coords:
+        dataset.t.attrs.setdefault("units", "s")
+    for axis in AXES:
+        if axis in dataset.coords:
+            dataset[axis].attrs.setdefault("units", "m")
+    return dataset
+
+
 #: The species of ImpactX's particle files: the one beam it tracks.
 IMPACTX_SPECIES = "beam"
 
@@ -937,16 +1710,6 @@ def _gamma_minus_one(velocity: np.ndarray) -> np.ndarray:
         raise ValueError("a marker moves at the speed of light or faster")
     gamma = 1.0 / np.sqrt(1.0 - beta2)
     return gamma**2 * beta2 / (gamma + 1.0)
-
-
-def _impactx_ids(values: np.ndarray) -> np.ndarray:
-    """Return the particle ids of an ImpactX file: AMReX packs them with the CPU (idcpu)."""
-    values = np.asarray(values, dtype=np.uint64)
-    if values.size and values.max() >= np.uint64(1 << 63):
-        return ((values >> np.uint64(24)) & np.uint64((1 << 40) - 1)).astype(
-            np.int64
-        ) - (1 << 39)
-    return values.astype(np.int64)
 
 
 @sp.profile("plasma_data.beam_markers_to_impactx", tags=PROFILE_TAGS)
@@ -1240,7 +2003,7 @@ def beam_markers_from_impactx(
         states_list = [names[n] for n in sorted(names)]
     order = slice(None)
     if ids is not None:
-        decoded = _impactx_ids(ids)
+        decoded = _particle_ids(ids)
         if np.array_equal(np.sort(decoded), np.arange(1, count + 1)):
             order = np.argsort(decoded)
     placement = None
