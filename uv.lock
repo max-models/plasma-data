@@ -3148,7 +3148,7 @@ wheels = [
 
 [[package]]
 name = "plasma-data"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "methodcard" },
@@ -3164,6 +3164,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+adios2 = [
+    { name = "openpmd-api", marker = "python_full_version >= '3.11'" },
+]
 analysis = [
     { name = "plasma-plots" },
 ]
@@ -3242,6 +3245,7 @@ requires-dist = [
     { name = "nbclient", marker = "extra == 'docs'", specifier = ">=0.11" },
     { name = "nbformat", marker = "extra == 'docs'", specifier = ">=5.11.1" },
     { name = "numpy" },
+    { name = "openpmd-api", marker = "python_full_version >= '3.11' and extra == 'adios2'" },
     { name = "openpmd-api", marker = "python_full_version >= '3.11' and extra == 'test'" },
     { name = "openpmd-validator", marker = "extra == 'test'" },
     { name = "pandas", marker = "extra == 'catalog'" },
@@ -3263,7 +3267,7 @@ requires-dist = [
     { name = "scope-profiler", git = "https://github.com/max-models/scope-profiler?branch=devel" },
     { name = "xarray" },
 ]
-provides-extras = ["analysis", "catalog", "openpmd", "dev", "docs", "test"]
+provides-extras = ["analysis", "catalog", "openpmd", "adios2", "dev", "docs", "test"]
 
 [[package]]
 name = "plasma-plots"
