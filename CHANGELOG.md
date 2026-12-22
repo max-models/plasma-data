@@ -5,6 +5,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+The mapped-grid layout for equilibria and fields on flux coordinates, and readers for the output
+of DESC, GVEC, PolarFEEC, Struphy, WarpX and GEMPICX.
+
 ### Added
 
 - Struphy conventions in the mapped-grid layout: `max-models-mapped-grid-1.0` also accepts
@@ -49,7 +54,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   series over `t` with units parsed from the header and friendly names for the known columns.
   `GempicxOutput` (a `RunOutput`) and `read_gempicx_run` combine a run's field and particle
   plotfiles and reduced diagnostics into one dataset; `GempicxUnits` gives the SI scale of
-  each code unit, with the derived velocity and electric-field scales.- `plasma_data.desc`: `from_desc` converts DESC's evaluation Datasets
+  each code unit, with the derived velocity and electric-field scales.
+- `plasma_data.desc`: `from_desc` converts DESC's evaluation Datasets
   (`plasma_plots.from_desc`, with `rho`, `theta` or `theta_P`, `zeta` and the mapped
   `X`, `Y`, `Z` coordinates) into the mapped-grid layout, keeping DESC's names,
   labels and descriptions, converting LaTeX units to plain SI (`"1"` when
