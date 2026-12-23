@@ -8,12 +8,26 @@ which code produced it: picnic writes this layout, and so do the readers of othe
 **Dimensions and coordinates**
 
 =============  ====================================================================
-``t``          time of the record, s, increasing
+``t``          time of the record, s, increasing; optional, absent for a steady run
 ``species``    species names (strings)
 ``x, y, z``    node coordinates of the grid, m, increasing; the spatial dims of every
                variable are a prefix of ``(x, y, z)`` and the same for all variables
+``rho``        radial flux label in ``[0, 1]``, dimensionless, increasing; the spatial
+               dim of flux-surface profiles and distributions (instead of ``x, y, z``)
+``energy``     energy bins of a distribution or spectrum, eV, increasing
+``pitch``      pitch bins ``v_parallel / v`` in ``[-1, 1]``, dimensionless, increasing
+``source, component, reaction, beamlet``
+               extra string labels of a profile or distribution
 ``sample``     index of a marker sample (no coordinate values)
 =============  ====================================================================
+
+A dataset whose spatial variables are flux-surface functions has ``rho`` alone as its
+spatial coordinate instead of ``x, y, z``; a fast-ion distribution ``f(rho, E, xi)``
+lives on ``(rho, energy, pitch)``. The flux-surface profiles carry their shell volumes
+in ``volume`` [m^3] (or the derivative ``volume_derivative`` = dV/drho), so that the
+total ``sum(variable * volume)`` checks the balance. Bin edges, when given, are
+coordinates on dimensions named ``rho_edge``, ``energy_edge`` and ``pitch_edge`` with
+the units of their centres.
 
 The event tables of a marker tracker have one dim each, ``birth``, ``absorption`` and ``crossing`` (one entry per event),
 with the variables ``birth_*``, ``absorbed_*`` and ``crossing_*``, each with units.
@@ -26,9 +40,16 @@ name                                  dims                  units
 ``density``                           (t, species, space)   ``1/m^3``
 ``flux_<i>``                          (t, species, space)   ``1/(m^2 s)`` (``n u_i``)
 ``moment_<ij...>`` (order k >= 2)     (t, species, space)   :func:`moment_units`
+``charge_density``                    (t, species, space)   ``C/m^3``
 ``potential``                         (t, space)            ``V``
 ``e_field_<i>``                       (t, space)            ``V/m``
 ``b_field_<i>``                       (space) or (t, space) ``T``
+``power_density``                     (..., rho)            ``W/m^3``
+``fast_ion_density``                  (..., rho)            ``1/m^3``
+``fast_ion_pressure``                 (..., rho)            ``Pa``
+``fast_ion_current_density``          (..., rho)            ``A/m^2``
+``current_density``                   (..., rho)            ``A/m^2``
+``f``                                 (rho, energy, pitch)  ``1/(m^3 eV)``
 ``sample_id``                         (t, species, sample)  ``1``, marker id, -1 = none
 ``sample_<x|y|z>``                    (t, species, sample)  ``m``
 ``sample_v<x|y|z>``                   (t, species, sample)  ``m/s``
@@ -49,7 +70,8 @@ Components ``<i>`` are ``x``, ``y`` or ``z``; the moment indices are sorted
   dims to the frame of a magnetron device (``z`` normal to the target into the plasma, ``theta`` or ``s`` along the racetrack, ``r`` across it), with
   a sign where an axis points the other way, e.g. ``"x=z y=-s z=r"`` for Boeuf's
   axial-azimuthal plane with ``+y`` the ``E x B`` direction over ``B_r > 0``; three
-  mapped axes must form a right-handed set;
+  mapped axes must form a right-handed set; a flux-surface profile (spatial dim
+  ``rho``) needs no frame;
 - ``mass``, ``charge``: one value per species (kg, C) when there is a ``species`` dim;
 - provenance (:func:`provenance`): ``code``, ``code_version``, ``git_hash``,
   ``parameters`` (the run's configuration as YAML) and ``created`` (ISO 8601, UTC).
@@ -121,12 +143,40 @@ PROVENANCE = ("code", "code_version", "git_hash", "parameters", "created")
 #: The dims of the event tables of a marker tracker.
 EVENT_DIMS = ("birth", "absorption", "crossing")
 
-_COORDINATE_UNITS = {"t": "s", "x": "m", "y": "m", "z": "m"}
+_COORDINATE_UNITS = {
+    "t": "s",
+    "x": "m",
+    "y": "m",
+    "z": "m",
+    "rho": "1",
+    "energy": "eV",
+    "pitch": "1",
+}
+#: Units of the optional bin-edge coordinates, keyed by their dimension names.
+_EDGE_UNITS = {"rho_edge": "1", "energy_edge": "eV", "pitch_edge": "1"}
+#: Categorical dimensions of a profile or distribution (string labels, no units).
+_CATEGORICAL_DIMS = ("source", "component", "reaction", "beamlet")
 _FIXED_UNITS = {
+    "area": "m^2",
+    "birth_density": "1/(m^3 s)",
+    "birth_rate": "1/s",
+    "current_density": "A/m^2",
+    "charge_density": "C/m^3",
     "density": "1/m^3",
+    "electron_heating": "W/m^3",
+    "f": "1/(m^3 eV)",
+    "fast_ion_current_density": "A/m^2",
+    "fast_ion_density": "1/m^3",
+    "fast_ion_pressure": "Pa",
+    "heating": "W",
+    "heating_density": "W/m^3",
+    "ion_heating": "W/m^3",
     "potential": "V",
+    "power": "W",
+    "power_density": "W/m^3",
     "sample_id": "1",
     "sample_weight": "1",
+    "volume": "m^3",
 }
 _PATTERNS = (
     (re.compile(r"flux_([xyz])"), "moment"),
@@ -137,6 +187,7 @@ _PATTERNS = (
 )
 _KINDS = {
     "density": "moment",
+    "charge_density": "charge",
     "potential": "field",
     "sample_id": "sample",
     "sample_weight": "sample",
@@ -144,6 +195,7 @@ _KINDS = {
 #: The non-spatial dims each kind of variable must lead with (optional ones in []).
 _LEADING = {
     "moment": ("[t]", "[species]"),
+    "charge": ("[t]", "[species]"),
     "field": ("[t]",),
     "static": ("[t]",),
     "sample": ("[t]", "[species]", "sample"),
@@ -346,7 +398,17 @@ def _expected_units(name: str, kind: str, order: int) -> str:
     return "m/s" if name.startswith("sample_v") else "m"
 
 
-def _check_leading(name: str, kind: str, dims: tuple[str, ...]) -> list[str]:
+def _spatial_dims(ds: xr.Dataset) -> tuple[str, ...]:
+    """Return the spatial dimensions of the dataset in the format's order."""
+    used = {dim for variable in ds.data_vars.values() for dim in variable.dims}
+    if not used:
+        used = set(ds.dims)
+    return tuple(dim for dim in (*AXES, "rho") if dim in used)
+
+
+def _check_leading(
+    name: str, kind: str, dims: tuple[str, ...], spatial: tuple[str, ...]
+) -> list[str]:
     """Check that ``dims`` start with the non-spatial dims of ``kind``, in order."""
     problems = []
     position = 0
@@ -362,24 +424,53 @@ def _check_leading(name: str, kind: str, dims: tuple[str, ...]) -> list[str]:
         if rest:
             problems.append(f"{name}: dims {dims} end with {rest}, expected 'sample'")
         return problems
-    if rest != AXES[: len(rest)]:
+    if spatial == ("rho",):
+        if rest != ("rho",):
+            problems.append(f"{name}: dims {dims} are not (t, species, rho)-ordered")
+    elif rest != AXES[: len(rest)]:
         problems.append(f"{name}: dims {dims} are not (t, species, x, y, z)-ordered")
     return problems
 
 
 def _check_coordinates(ds: xr.Dataset) -> list[str]:
     """Check the units and the order of the coordinates, and the dims."""
-    problems = check_coordinates(ds, _COORDINATE_UNITS)
+    problems = check_coordinates(ds, {**_COORDINATE_UNITS, **_EDGE_UNITS})
     if "species" in ds.dims and "species" not in ds.coords:
         problems.append("dimension 'species' has no coordinate")
-    known = {*_COORDINATE_UNITS, "species", "sample", *EVENT_DIMS}
+    for dim in _CATEGORICAL_DIMS:
+        if dim in ds.dims and dim not in ds.coords:
+            problems.append(f"dimension {dim!r} has no coordinate")
+    for name in ("rho", "rho_edge"):
+        if name in ds.coords and name in ds.dims:
+            values = np.asarray(ds[name].values, dtype=float)
+            finite = values[np.isfinite(values)]
+            if finite.size and (finite.min() < -1e-12 or finite.max() > 1.0 + 1e-12):
+                problems.append(f"coordinate {name!r} is outside [0, 1]")
+    for name in ("pitch", "pitch_edge"):
+        if name in ds.coords and name in ds.dims:
+            values = np.asarray(ds[name].values, dtype=float)
+            finite = values[np.isfinite(values)]
+            if finite.size and (
+                finite.min() < -1.0 - 1e-12 or finite.max() > 1.0 + 1e-12
+            ):
+                problems.append(f"coordinate {name!r} is outside [-1, 1]")
+    known = {
+        *_COORDINATE_UNITS,
+        "species",
+        "sample",
+        *EVENT_DIMS,
+        *_CATEGORICAL_DIMS,
+        *_EDGE_UNITS,
+    }
     unknown = {str(dim) for dim in ds.dims} - known
     if unknown:
         problems.append(f"unknown dimensions {sorted(unknown)}")
     return problems
 
 
-def _check_attributes(ds: xr.Dataset, require_provenance: bool) -> list[str]:
+def _check_attributes(
+    ds: xr.Dataset, require_provenance: bool, spatial: tuple[str, ...]
+) -> list[str]:
     """Check the global attributes: format, frame, species and provenance."""
     problems = []
     attrs = ds.attrs
@@ -387,7 +478,8 @@ def _check_attributes(ds: xr.Dataset, require_provenance: bool) -> list[str]:
         problems.append(
             f"attribute Conventions is {attrs.get('Conventions')!r}, expected {FORMAT!r}"
         )
-    problems.extend(check_frame(attrs))
+    if spatial != ("rho",) or "frame" in attrs or "frame_axes" in attrs:
+        problems.extend(check_frame(attrs))
     if "species" in ds.dims:
         for key in ("mass", "charge"):
             value = np.atleast_1d(np.asarray(attrs.get(key, []), dtype=float))
@@ -419,25 +511,52 @@ def validate(ds: xr.Dataset, require_provenance: bool = True) -> list[str]:
     list of str
         One message per problem; empty when the dataset follows the format.
     """
-    problems = _check_attributes(ds, require_provenance) + _check_coordinates(ds)
+    spatial = _spatial_dims(ds)
+    problems = _check_attributes(ds, require_provenance, spatial) + _check_coordinates(
+        ds
+    )
+    if "rho" in spatial and len(spatial) > 1:
+        problems.append("spatial dims mix 'rho' with 'x', 'y' or 'z'")
     spaces = set()
     for name, variable in ds.data_vars.items():
+        name = str(name)
         dims = tuple(str(dim) for dim in variable.dims)
         units = variable.attrs.get("units")
-        known = _kind(str(name))
+        if name == "f":
+            expected = _FIXED_UNITS["f"]
+            if units != expected:
+                problems.append(f"{name}: units {units!r}, expected {expected!r}")
+            if dims != ("rho", "energy", "pitch"):
+                problems.append(
+                    f"{name}: dims {dims} are not (rho, energy, pitch)-ordered"
+                )
+            var_spaces = tuple(dim for dim in dims if dim in spatial)
+            if var_spaces:
+                spaces.add(var_spaces)
+            continue
+        known = _kind(name)
         if known is None:
-            if str(name).startswith(("flux_", "moment_", "e_field_", "b_field_")):
+            if name.startswith(("flux_", "moment_", "e_field_", "b_field_")):
                 problems.append(f"{name}: not a valid component name")
             elif units is None:
                 problems.append(f"{name}: no units")
+            elif name in _FIXED_UNITS and units != _FIXED_UNITS[name]:
+                problems.append(
+                    f"{name}: units {units!r}, expected {_FIXED_UNITS[name]!r}"
+                )
+            var_spaces = tuple(dim for dim in dims if dim in spatial)
+            if var_spaces:
+                spaces.add(var_spaces)
             continue
         kind, order = known
-        expected = _expected_units(str(name), kind, order)
+        expected = _expected_units(name, kind, order)
         if units != expected:
             problems.append(f"{name}: units {units!r}, expected {expected!r}")
-        problems.extend(_check_leading(str(name), kind, dims))
+        problems.extend(_check_leading(name, kind, dims, spatial))
         if kind != "sample":
-            spaces.add(tuple(dim for dim in dims if dim in AXES))
+            var_spaces = tuple(dim for dim in dims if dim in spatial)
+            if var_spaces:
+                spaces.add(var_spaces)
     if len(spaces) > 1:
         problems.append(f"the variables live on different grids: {sorted(spaces)}")
     return problems

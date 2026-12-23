@@ -9,6 +9,7 @@ import pytest
 import xarray as xr
 
 from plasma_data import (
+    AXES,
     FORMAT,
     FormatError,
     Placement,
@@ -23,6 +24,7 @@ from plasma_data.openpmd import (
     beam_markers_to_impactx,
     beam_markers_to_openpmd,
     charge_number,
+    output_from_openpmd,
     samples_from_openpmd,
     samples_to_openpmd,
 )
@@ -238,8 +240,8 @@ def test_beam_marker_reader_errors(tmp_path) -> None:
     with pytest.raises(FormatError, match="no iterations"):
         beam_markers_from_openpmd(plain)
     with h5py.File(plain, "a") as h5:
-        h5.attrs["iterationEncoding"] = b"fileBased"
-    with pytest.raises(FormatError, match="group-based"):
+        h5.attrs["iterationEncoding"] = b"variableBased"
+    with pytest.raises(FormatError, match="variable-based"):
         beam_markers_from_openpmd(plain)
     empty = tmp_path / "empty.h5"
     with h5py.File(empty, "w") as h5:
@@ -518,3 +520,397 @@ def test_an_impactx_beam_monitor() -> None:
     expected = position + velocity * 0.3 / (beta * C)
     np.testing.assert_allclose(end["position"], expected, atol=1e-11)
     np.testing.assert_allclose(start["position"], position, atol=1e-15)
+
+
+# ----------------------------------------------------------------------- WarpX
+
+WARPX_TIMES = {0: 0.0, 5: 1e-12}
+
+
+def _attribute(h5, name: str, value) -> None:
+    h5.attrs[name] = value
+
+
+def _warpx_arrays(k: int, dims: int) -> dict[str, np.ndarray]:
+    """The fields of one synthetic WarpX iteration: ``phi``, ``E`` and ``j``."""
+    if dims == 1:
+        shape = (4,)
+        phi = np.arange(4.0) + 10.0 * k
+        return {
+            "phi": phi,
+            "x": np.full(shape, 1.0 + k),
+            "y": np.full(shape, 2.0),
+            "z": np.arange(4.0) * 0.5 + 3.0 * k,
+            "j": np.arange(4.0) + 100.0 * k,
+        }
+    z = np.arange(2.0)[:, None]
+    x = np.arange(4.0)[None, :]
+    return {
+        "phi": 10.0 * k + 4.0 * z + x,
+        "x": 1.0 + x + 0.0 * z,
+        "y": 2.0 + 0.0 * x + 0.0 * z,
+        "z": 3.0 + z + 0.1 * x,
+        "j": 100.0 * k + z + 0.0 * x,
+    }
+
+
+def _warpx_particles(k: int, dims: int) -> dict[str, np.ndarray]:
+    """The two markers of one synthetic WarpX iteration."""
+    if dims == 1:
+        return {
+            "position": {
+                "x": np.zeros(2),
+                "y": np.zeros(2),
+                "z": np.array([0.05, 0.15]) + 0.01 * k,
+            },
+            "momentum": {
+                "x": np.array([0.0, 2.0]) * 1e-26,
+                "y": np.zeros(2),
+                "z": np.array([1.0, 0.0]) * 1e-26,
+            },
+        }
+    return {
+        "position": {
+            "x": np.array([0.1, 0.3]) + 0.01 * k,
+            "y": np.zeros(2),
+            "z": np.array([0.2, 0.4]) + 0.01 * k,
+        },
+        "momentum": {
+            "x": np.array([3.0, 0.0]) * 1e-26,
+            "y": np.zeros(2),
+            "z": np.array([0.0, 4.0]) * 1e-26,
+        },
+    }
+
+
+def _warpx_root(h5, encoding: str, particles: bool) -> None:
+    h5.attrs["openPMD"] = np.bytes_("1.1.0")
+    h5.attrs["basePath"] = np.bytes_("/data/%T/")
+    h5.attrs["iterationEncoding"] = np.bytes_(encoding)
+    h5.attrs["iterationFormat"] = np.bytes_(
+        "openpmd_%06T" if encoding == "fileBased" else "/data/%T/"
+    )
+    h5.attrs["meshesPath"] = np.bytes_("fields/")
+    if particles:
+        h5.attrs["particlesPath"] = np.bytes_("particles/")
+    h5.attrs["software"] = np.bytes_("WarpX")
+    h5.attrs["softwareVersion"] = np.bytes_("26.12")
+
+
+def _warpx_fields(h5, k: int, dims: int) -> None:
+    group = h5.create_group(f"/data/{0 if k == 0 else 5}/fields")
+    attrs = _warpx_arrays(k, dims)
+    labels = np.array([b"z"] if dims == 1 else [b"z", b"x"])
+    spacing = [0.01] if dims == 1 else [0.02, 0.01]
+    position = [0.5] if dims == 1 else [0.5, 0.5]
+    common = {
+        "axisLabels": labels,
+        "dataOrder": np.bytes_("C"),
+        "geometry": np.bytes_("cartesian"),
+        "gridGlobalOffset": np.zeros(dims),
+        "gridSpacing": np.asarray(spacing),
+        "gridUnitSI": np.float64(1.0),
+        "timeOffset": np.float32(0.0),
+    }
+    phi = group.create_dataset("phi", data=attrs["phi"])
+    phi.attrs.update(
+        {
+            **common,
+            "position": np.asarray(position),
+            "unitDimension": np.zeros(7),
+            "unitSI": np.float64(1.0),  # WarpX writes phi with zero unitDimension
+        }
+    )
+    rho = group.create_dataset("rho", data=attrs["x"])
+    rho.attrs.update(
+        {
+            **common,
+            "position": np.asarray(position),
+            "unitDimension": np.asarray([-3, 0, 1, 1, 0, 0, 0], float),
+            "unitSI": np.float64(1.0),
+        }
+    )
+    for record, components, dimension in (
+        ("E", ("x", "y", "z"), (1, 1, -3, -1, 0, 0, 0)),
+        ("j", ("x",), (-2, 0, 0, 1, 0, 0, 0)),
+    ):
+        item = group.create_group(record)
+        item.attrs.update({**common, "unitDimension": np.asarray(dimension, float)})
+        for component in components:
+            if record == "j":
+                array = attrs["j"]
+            else:
+                array = attrs[component]
+            dataset = item.create_dataset(component, data=array)
+            dataset.attrs["position"] = np.asarray(position)
+            dataset.attrs["unitSI"] = np.float64(1.0)
+
+
+def _warpx_particles_group(h5, k: int, dims: int) -> None:
+    group = h5.create_group(f"/data/{0 if k == 0 else 5}/particles/electrons")
+    group.attrs["particleShapes"] = np.ones(dims)
+    arrays = _warpx_particles(k, dims)
+    count = 2
+    for record, dimension in (
+        ("position", (1, 0, 0, 0, 0, 0, 0)),
+        ("positionOffset", (1, 0, 0, 0, 0, 0, 0)),
+        ("momentum", (1, 1, -1, 0, 0, 0, 0)),
+    ):
+        item = group.create_group(record)
+        item.attrs.update(
+            {
+                "macroWeighted": np.uint32(0),
+                "timeOffset": np.float32(0.0),
+                "unitDimension": np.asarray(dimension, float),
+                "weightingPower": np.float64(1.0),
+            }
+        )
+        for component in AXES:
+            if record == "positionOffset":
+                child = item.create_group(component)
+                child.attrs.update(
+                    {
+                        "value": np.float64(0.0),
+                        "shape": np.array([count], dtype=np.uint64),
+                        "unitSI": np.float64(1.0),
+                    }
+                )
+                continue
+            values = arrays[record][component]
+            if component == "y":
+                child = item.create_group(component)
+                child.attrs.update(
+                    {
+                        "value": np.float64(0.0),
+                        "shape": np.array([count], dtype=np.uint64),
+                        "unitSI": np.float64(1.0),
+                    }
+                )
+            else:
+                child = item.create_dataset(component, data=values)
+                child.attrs["unitSI"] = np.float64(1.0)
+    weighting = group.create_dataset("weighting", data=[1e7, 2e7])
+    weighting.attrs.update(
+        {
+            "macroWeighted": np.uint32(1),
+            "timeOffset": np.float32(0.0),
+            "unitDimension": np.asarray((-1, 0, 0, 0, 0, 0, 0), float),
+            "weightingPower": np.float64(1.0),
+            "unitSI": np.float64(1.0),
+        }
+    )
+    for record, value, dimension in (
+        ("charge", -ELEMENTARY_CHARGE, (0, 0, 1, 1, 0, 0, 0)),
+        ("mass", M_E, (0, 1, 0, 0, 0, 0, 0)),
+    ):
+        item = group.create_group(record)
+        item.attrs.update(
+            {
+                "macroWeighted": np.uint32(0),
+                "shape": np.array([count], dtype=np.uint64),
+                "timeOffset": np.float32(0.0),
+                "unitDimension": np.asarray(dimension, float),
+                "unitSI": np.float64(1.0),
+                "value": np.float64(value),
+                "weightingPower": np.float64(1.0),
+            }
+        )
+    ids = np.array([(1 << 63) + (index << 24) for index in (1, 2)], dtype=np.uint64)
+    item = group.create_dataset("id", data=ids)
+    item.attrs.update(
+        {
+            "macroWeighted": np.uint32(0),
+            "timeOffset": np.float32(0.0),
+            "unitDimension": np.zeros(7),
+            "weightingPower": np.float64(0.0),
+            "unitSI": np.float64(1.0),
+        }
+    )
+
+
+def _add_warpx_iteration(h5, k: int, dims: int, *, particles: bool) -> None:
+    number = 0 if k == 0 else 5
+    group = h5.create_group(f"/data/{number}")
+    group.attrs.update(
+        {
+            "time": np.float64(WARPX_TIMES[number]),
+            "dt": np.float64(1e-12),
+            "timeUnitSI": np.float64(1.0),
+        }
+    )
+    if particles:
+        _warpx_particles_group(h5, k, dims)
+    else:
+        _warpx_fields(h5, k, dims)
+
+
+def _warpx_output(
+    root: Path, *, encoding: str = "fileBased", dims: int = 2
+) -> tuple[Path, Path]:
+    """Write synthetic WarpX field and particle diagnostics; return their folders."""
+    root.mkdir(parents=True, exist_ok=True)
+    fields = root / "fields"
+    particles = root / "particles"
+    fields.mkdir()
+    particles.mkdir()
+    if encoding == "groupBased":
+        with h5py.File(fields / "openpmd.h5", "w") as h5:
+            _warpx_root(h5, encoding, particles=False)
+            for k in range(2):
+                _add_warpx_iteration(h5, k, dims, particles=False)
+        with h5py.File(particles / "openpmd.h5", "w") as h5:
+            _warpx_root(h5, encoding, particles=True)
+            for k in range(2):
+                _add_warpx_iteration(h5, k, dims, particles=True)
+    else:
+        for k, number in enumerate((0, 5)):
+            with h5py.File(fields / f"openpmd_{number:06d}.h5", "w") as h5:
+                _warpx_root(h5, encoding, particles=False)
+                _add_warpx_iteration(h5, k, dims, particles=False)
+            with h5py.File(particles / f"openpmd_{number:06d}.h5", "w") as h5:
+                _warpx_root(h5, encoding, particles=True)
+                _add_warpx_iteration(h5, k, dims, particles=True)
+    return fields, particles
+
+
+def _velocity(p) -> np.ndarray:
+    values = np.asarray(p, dtype=float)
+    return values / (M_E * np.sqrt(1.0 + (values / (M_E * C)) ** 2))
+
+
+def test_warpx_file_based_series_as_output(tmp_path) -> None:
+    fields, particles = _warpx_output(tmp_path, encoding="fileBased", dims=2)
+    read = output_from_openpmd(fields, particles=particles)
+    assert validate(read) == []
+    assert read.potential.dims == ("t", "x", "y")
+    assert read.potential.sizes == {"t": 2, "x": 4, "y": 2}
+    np.testing.assert_allclose(read.t.values, [0.0, 1e-12])
+    assert read.potential.attrs["units"] == "V"
+    assert read.e_field_x.attrs["units"] == "V/m"
+    assert read.rho.attrs["units"] == "C/m^3"
+    assert read.attrs["code"] == "WarpX"
+    assert read.attrs["code_version"] == "26.12"
+    for k in range(2):
+        arrays = _warpx_arrays(k, 2)
+        np.testing.assert_allclose(read.potential.values[k], arrays["phi"].T)
+        np.testing.assert_allclose(read.e_field_x.values[k], arrays["x"].T)
+        np.testing.assert_allclose(read.e_field_y.values[k], arrays["z"].T)
+        np.testing.assert_allclose(read.e_field_z.values[k], arrays["y"].T)
+        np.testing.assert_allclose(read.j_x.values[k], arrays["j"].T)
+    # WarpX's 2D x-z particles map z to the layout's y, matching the field grid
+    np.testing.assert_allclose(read.sample_x.values[0, 0], [0.1, 0.3])
+    np.testing.assert_allclose(read.sample_y.values[0, 0], [0.2, 0.4])
+    np.testing.assert_allclose(read.sample_z.values[0, 0], [0.0, 0.0])
+    np.testing.assert_allclose(
+        read.sample_vx.values[0, 0], _velocity(np.array([3e-26, 0.0]))
+    )
+    np.testing.assert_allclose(
+        read.sample_vy.values[0, 0], _velocity(np.array([0.0, 4e-26]))
+    )
+    np.testing.assert_allclose(read.sample_weight.values[0, 0], [1e7, 2e7])
+    np.testing.assert_array_equal(read.sample_id.values[0, 0], [1, 2])
+    # the generic particle reader keeps openPMD's x, y, z and unpacks AMReX's ids
+    raw = samples_from_openpmd(particles)
+    np.testing.assert_allclose(raw.sample_z.values[0, 0], [0.2, 0.4])
+    np.testing.assert_array_equal(raw.sample_id.values[0, 0], [1, 2])
+    assert list(raw["species"].values) == ["electrons"]
+    assert raw.sizes["t"] == 2
+
+
+def test_warpx_group_based_1d_and_particle_only(tmp_path) -> None:
+    fields, particles = _warpx_output(tmp_path, encoding="groupBased", dims=1)
+    read = output_from_openpmd(fields, particles=particles)
+    assert validate(read) == []
+    assert read.potential.dims == ("t", "x")
+    for k in range(2):
+        arrays = _warpx_arrays(k, 1)
+        np.testing.assert_allclose(read.potential.values[k], arrays["phi"])
+        np.testing.assert_allclose(read.e_field_x.values[k], arrays["z"])
+        np.testing.assert_allclose(read.e_field_y.values[k], arrays["x"])
+    np.testing.assert_allclose(read.sample_x.values[0, 0], [0.05, 0.15])
+    np.testing.assert_allclose(read.sample_vx.values[0, 0], _velocity([1e-26, 0.0]))
+    # fields only, particles only, and one selected iteration
+    only_fields = output_from_openpmd(fields)
+    assert validate(only_fields) == []
+    assert "sample_x" not in only_fields
+    last = output_from_openpmd(fields, iterations=-1)
+    assert last.sizes["t"] == 1
+    np.testing.assert_allclose(last.potential.values[0], _warpx_arrays(1, 1)["phi"])
+    only_particles = output_from_openpmd(particles)
+    assert validate(only_particles) == []
+    assert "potential" not in only_particles
+    assert only_particles.sample_x.attrs["units"] == "m"
+    # beam markers read the same file-based series
+    markers = beam_markers_from_openpmd(
+        _warpx_output(tmp_path / "beam", encoding="fileBased", dims=2)[1],
+        duration=1.0,
+    )
+    assert markers.sizes["marker"] == 2
+    assert list(markers["state"].values) == ["-", "-"]
+    assert markers.attrs["mass"] == [M_E]
+
+
+def test_warpx_reader_options_and_errors(tmp_path) -> None:
+    fields, particles = _warpx_output(tmp_path, encoding="fileBased", dims=2)
+    with pytest.raises(ValueError, match="field series, a particle series"):
+        output_from_openpmd()
+    with pytest.raises(FormatError, match="no particles of species"):
+        samples_from_openpmd(particles, species="ions")
+    selected = samples_from_openpmd(particles, iterations=-1)
+    assert selected.sizes["t"] == 1
+    np.testing.assert_allclose(selected.sample_x.values[0, 0], [0.11, 0.31])
+    with pytest.raises(FormatError, match="no particles"):
+        output_from_openpmd(particles, species="ions")
+    with pytest.raises(KeyError, match="no iteration 7"):
+        samples_from_openpmd(particles, iterations=7)
+    assert (
+        beam_markers_from_openpmd(particles, iteration=-1, duration=1.0).sizes["marker"]
+        == 2
+    )
+    empty = tmp_path / "empty.h5"
+    with h5py.File(empty, "w") as h5:
+        _warpx_root(h5, "groupBased", particles=False)
+        h5.create_group("/data/0/fields")
+    with pytest.raises(FormatError, match="no meshes or particles"):
+        output_from_openpmd(empty)
+
+
+def test_warpx_theta_mode_modes_and_cylindrical_layout(tmp_path) -> None:
+    path = tmp_path / "rz.h5"
+    with h5py.File(path, "w") as h5:
+        _warpx_root(h5, "groupBased", particles=False)
+        iteration = h5.create_group("/data/0")
+        iteration.attrs.update(
+            {"time": np.float64(0.0), "dt": np.float64(1e-12), "timeUnitSI": 1.0}
+        )
+        fields = iteration.create_group("fields")
+        common = {
+            "axisLabels": np.array([b"z", b"r"]),
+            "dataOrder": np.bytes_("C"),
+            "geometry": np.bytes_("thetaMode"),
+            "gridGlobalOffset": np.zeros(2),
+            "gridSpacing": np.asarray([0.02, 0.01]),
+            "gridUnitSI": np.float64(1.0),
+            "timeOffset": np.float32(0.0),
+        }
+        modes = np.zeros((3, 2, 3))
+        modes[0] = np.arange(6.0).reshape(2, 3)
+        modes[1] = 100.0
+        modes[2] = 2.0
+        phi = fields.create_dataset("phi", data=modes)
+        phi.attrs.update(
+            {
+                **common,
+                "position": np.asarray([0.5, 0.5]),
+                "unitDimension": np.zeros(7),
+                "unitSI": np.float64(1.0),
+            }
+        )
+    read = output_from_openpmd(path, theta=np.pi / 2)
+    assert validate(read) == []
+    assert read.attrs["frame"] == "cylindrical"
+    assert read.potential.dims == ("t", "x", "y")
+    assert read.potential.sizes == {"t": 1, "x": 2, "y": 3}
+    np.testing.assert_allclose(read.potential.values[0], modes[0] + modes[2])
+    np.testing.assert_allclose(read.x.values, [0.01, 0.03])
+    np.testing.assert_allclose(read.y.values, [0.005, 0.015, 0.025])
