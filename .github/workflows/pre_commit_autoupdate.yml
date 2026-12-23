@@ -1,6 +1,7 @@
 name: Pre-commit autoupdate
 
-# Weekly PR that bumps the hook revisions in .pre-commit-config.yaml.
+# Weekly PR that brings the hooks of .pre-commit-config.yaml up to date: see
+# shared_pre_commit_autoupdate.yml in the Python template of max-models.
 
 on:
   schedule:
@@ -12,25 +13,5 @@ permissions:
   pull-requests: write
 
 jobs:
-  autoupdate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Update the hook revisions
-        run: |
-          pip install pre-commit
-          pre-commit autoupdate
-
-      - name: Open a pull request
-        uses: peter-evans/create-pull-request@v8
-        with:
-          branch: pre-commit-autoupdate
-          title: "chore: update pre-commit hooks"
-          commit-message: "chore: update pre-commit hooks"
-          body: Weekly `pre-commit autoupdate`.
-          labels: dependencies
+  pre-commit:
+    uses: max-models/template-python/.github/workflows/shared_pre_commit_autoupdate.yml@devel
