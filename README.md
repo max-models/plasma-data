@@ -101,7 +101,7 @@ Formatting and linting use [ruff](https://docs.astral.sh/ruff/) and
 [pre-commit](https://pre-commit.com/) and in CI:
 
 ``` bash
-make lint     # ruff check, ruff format --check, ssort, pyright
+make lint     # the pre-commit hooks on every file, and pyright
 make test     # pytest with coverage
 ```
 

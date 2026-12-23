@@ -17,10 +17,8 @@ install:  ## uv sync with the dev extra, and the pre-commit hooks
 test:  ## pytest with coverage
 	uv run pytest --cov .
 
-lint:  ## ruff, ssort and pyright
-	uv run ruff check .
-	uv run ruff format --check .
-	uvx ssort --check --diff .
+lint:  ## the pre-commit hooks on every file, and pyright, as in CI
+	uvx pre-commit run --all-files
 	uv run pyright src/
 
 readme:  ## render README.md from README.qmd with quarto
