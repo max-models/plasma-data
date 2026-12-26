@@ -148,6 +148,7 @@ def test_the_prediction_follows_a_gyration_better_than_knots() -> None:
         np.full((20, 3), np.nan),
         np.where(np.eye(20, 3) > 0, np.inf, 1.0),
         np.zeros((0, 3)),
+        np.array([[1.5e308, 1.0, 1.0], [-1.5e308, 1.0, 1.0]] * 9),  # the range is inf
     ],
 )
 def test_what_cannot_be_compressed_is_kept_exactly(values: np.ndarray) -> None:
@@ -234,3 +235,53 @@ def test_a_recurrence_that_could_overflow_is_skipped(
     monkeypatch.setattr(compression, "_FIXED_BITS", 60)
     small, _ = compress(ds, {"v": Tolerance(absolute=1e-6, method="prediction")})
     xr.testing.assert_identical(small, ds)
+
+
+@pytest.mark.parametrize("method", ["auto", "sz3"])
+@pytest.mark.parametrize("dtype", [">f8", "f2"])
+def test_other_float_types_never_reach_sz3(
+    tmp_path: Path, method: str, dtype: str
+) -> None:
+    ds = xr.Dataset({"v": (("t", "sample"), series().astype(dtype))})
+    small, _ = compress(ds, {"v": Tolerance(absolute=0.1, method=method)})
+    if method == "sz3":
+        xr.testing.assert_identical(small, ds)
+    else:
+        back = decoded(small).v
+        assert back.attrs["compression_method"] != "sz3"
+        assert back.dtype == np.dtype(dtype)
+        assert float(abs(back.astype(float) - ds.v.astype(float)).max()) <= 0.1
+
+
+def test_a_scalar_is_kept_exactly() -> None:
+    ds = xr.Dataset({"v": ((), 3.0)})
+    small, encoding = compress(ds, {"v": Tolerance(absolute=0.1)})
+    xr.testing.assert_identical(small, ds)
+    assert encoding == {"v": {}}
+
+
+def test_a_result_that_misses_the_error_is_not_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    encode, decode = compression._CODECS["knots"]
+
+    def spoiled(*args: object) -> np.ndarray:
+        values = decode(*args)
+        values[7, 3] += 0.25
+        return values
+
+    monkeypatch.setitem(compression._CODECS, "knots", (encode, spoiled))
+    ds = xr.Dataset({"v": (("t", "sample"), series())})
+    small, _ = compress(ds, {"v": Tolerance(absolute=0.1, method="knots")})
+    xr.testing.assert_identical(small, ds)
+
+
+def test_sz3_in_several_chunks(
+    run: xr.Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(compression, "_CHUNK_BYTES", 7 * run.potential[0].nbytes)
+    tolerance = Tolerance(absolute=1e-3, method="sz3")
+    _, encoding = compress(run, {"potential": tolerance})
+    assert encoding["potential"]["chunksizes"] == (7, 12, 9)
+    path = write(run, tmp_path / "run.nc", compress={"potential": tolerance})
+    assert float(abs(read(path).potential - run.potential).max()) <= 1e-3

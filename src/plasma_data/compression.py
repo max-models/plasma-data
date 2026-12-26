@@ -409,7 +409,8 @@ def _from_series(variable: xr.DataArray, recipe: Mapping[str, Any]) -> xr.DataAr
 def _sz3(variable: xr.DataArray, error: float) -> tuple[int, dict[str, Any]] | None:
     """Return the size with SZ3 and the encoding, or None if it misses the error."""
     values = variable.values
-    if np.isnan(values).any():  # SZ3 does not keep the bound next to them
+    # SZ3 does not keep the bound next to NaN, and reads any other type as garbage
+    if values.dtype not in (np.float32, np.float64) or np.isnan(values).any():
         return None
     plugin = load_filters()
     import h5py
@@ -439,9 +440,11 @@ def _compressed(
     values = variable.values
     exact = {"zlib": True, "shuffle": True} if values.ndim else {}
     error = (
-        0.0 if not values.size or np.isinf(values).any() else tolerance.error(variable)
+        0.0
+        if not (values.ndim and values.size) or np.isinf(values).any()
+        else tolerance.error(variable)
     )
-    if not error or np.isnan(values).all():
+    if not 0.0 < error < math.inf or np.isnan(values).all():
         return variable, exact
     methods = METHODS if tolerance.method == "auto" else (tolerance.method,)
     smallest, best = values.nbytes, (variable, exact)
