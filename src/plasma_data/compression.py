@@ -64,6 +64,8 @@ ATTRIBUTE = "plasma_data_compression"
 _VERSION = 1
 #: The root attribute of a file written in blocks: the number of complete ones.
 BLOCKS = "plasma_data_blocks"
+#: The attribute of a variable in a block: its dims, and whether it is a coordinate.
+_LAYOUT = "plasma_data_layout"
 
 #: The orders of the recurrences tried by the prediction, and the fixed point of their
 #: coefficients (integers, so that every machine decodes the same numbers).
@@ -684,20 +686,58 @@ def block_name(index: int) -> str:
     return f"block_{index:06d}"
 
 
+def write_block(group: Any, block: xr.Dataset, encoding: Mapping[str, Any]) -> None:
+    """Store a block of :func:`compress` in an HDF5 group.
+
+    Not as netCDF: that library looks at every object of the file each time it is opened,
+    which takes longer with every block.
+
+    Parameters
+    ----------
+    group : h5py.Group
+        The empty group.
+    block : xarray.Dataset
+        The dataset to store.
+    encoding : mapping
+        Its encoding, both from :func:`compress`.
+    """
+    for name, variable in block.variables.items():
+        how = dict(encoding.get(str(name), {}))
+        if how.pop("zlib", False):
+            how = {
+                "compression": "gzip",
+                "compression_opts": how["complevel"],
+                "shuffle": how["shuffle"],
+            }
+        if "chunksizes" in how:
+            how["chunks"] = how.pop("chunksizes")
+        data = group.create_dataset(str(name), data=variable.values, **how)
+        data.attrs.update(variable.attrs)
+        data.attrs[_LAYOUT] = json.dumps([list(variable.dims), name in block.coords])
+
+
+def _read_block(group: Any) -> xr.Dataset:
+    """Return what :func:`write_block` stored."""
+    variables, coordinates = {}, []
+    for name, data in group.items():
+        attrs = dict(data.attrs)
+        dims, is_coordinate = json.loads(attrs.pop(_LAYOUT))
+        variables[name] = (dims, data[...], attrs)
+        if is_coordinate:
+            coordinates.append(name)
+    return xr.Dataset(variables).set_coords(coordinates)
+
+
 def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
     """Return a file written in blocks as one dataset, in memory."""
     load_filters()
-    names = [block_name(index) for index in range(count)]
-    groups = xr.open_groups(path, **{**kwargs, "engine": "h5netcdf"})
-    try:
-        root = groups["/"].load()
-        blocks = [decompress(groups[f"/{name}"]).load() for name in names]
-    finally:
-        for group in groups.values():
-            group.close()
-    joined = root.drop_attrs(deep=False).assign_attrs(
-        {key: value for key, value in root.attrs.items() if key != BLOCKS}
-    )
+    import h5py
+
+    with xr.open_dataset(path, **{**kwargs, "engine": "h5netcdf"}) as opened:
+        joined = opened.load()
+    del joined.attrs[BLOCKS]
+    with h5py.File(path, "r") as file:
+        blocks = [decompress(_read_block(file[block_name(k)])) for k in range(count)]
     for name in blocks[0].variables if blocks else ():
         parts = [block[name] for block in blocks]
         attrs = {
@@ -714,7 +754,7 @@ def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
             [part.values for part in parts], axis=parts[0].dims.index("t")
         )
         joined[name] = (parts[0].dims, values, attrs)
-    return joined
+    return joined.set_coords(list(blocks[0].coords)) if blocks else joined
 
 
 def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:

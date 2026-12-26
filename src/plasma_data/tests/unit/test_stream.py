@@ -24,7 +24,7 @@ from plasma_data import (
     stream,
     write,
 )
-from plasma_data.compression import BLOCKS, open_dataset
+from plasma_data.compression import BLOCKS, METHODS, open_dataset
 
 pytest.importorskip("pcodec")
 pytest.importorskip("hdf5plugin")
@@ -235,9 +235,10 @@ def test_records_can_follow_a_close(tmp_path: Path) -> None:
 def test_attributes_that_change_are_those_of_the_last_record(tmp_path: Path) -> None:
     ds = run_output(2)
     writer = OutputWriter(tmp_path / "a.nc", records=1)
-    writer.append(ds.isel(t=[0]).assign_attrs(note="first"))
-    writer.append(ds.isel(t=[1]).assign_attrs(note="last"))
-    assert read(writer.path).attrs["note"] == "last"
+    writer.append(ds.isel(t=[0]).assign_attrs(note="first", zones=[1, 2, 3]))
+    writer.append(ds.isel(t=[1]).assign_attrs(note="last", zones=[1, 2]))
+    back = read(writer.path)
+    assert back.attrs["note"] == "last" and list(back.attrs["zones"]) == [1, 2]
 
 
 def test_a_killed_run_keeps_its_complete_blocks(tmp_path: Path) -> None:
@@ -263,17 +264,12 @@ def test_an_incomplete_block_is_not_read_and_is_replaced(
     ds = run_output(6)
     writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=3)
     writer.append(ds.isel(t=slice(0, 3)))
-    whole = xr.Dataset.to_netcdf
 
-    def full_disk(self: xr.Dataset, *args: object, **kwargs: object) -> None:
-        whole(
-            self[["potential"]].isel(potential_bytes=slice(0, 9)),
-            *args,
-            **{**kwargs, "encoding": {}},
-        )
+    def full_disk(group: h5py.Group, block: xr.Dataset, encoding: object) -> None:
+        group["potential"] = np.zeros(3)
         raise OSError("no space left on device")
 
-    monkeypatch.setattr(xr.Dataset, "to_netcdf", full_disk)
+    monkeypatch.setattr(compression, "write_block", full_disk)
     with pytest.raises(OSError, match="no space"):
         writer.append(ds.isel(t=slice(3, 6)))
     monkeypatch.undo()
@@ -283,6 +279,77 @@ def test_an_incomplete_block_is_not_read_and_is_replaced(
     assert writer.pending == 3
     writer.flush()
     assert read(writer.path).sizes["t"] == 6
+
+
+def test_records_survive_a_file_that_cannot_be_made(tmp_path: Path) -> None:
+    ds = run_output(6)
+    (tmp_path / "sub").touch()
+    writer = OutputWriter(tmp_path / "sub" / "a.nc", compress=1e-2, records=2)
+    for k in range(3):
+        with pytest.raises(OSError):
+            writer.append(ds.isel(t=[k]))
+    assert writer.pending == 3
+    (tmp_path / "sub").unlink()
+    writer.flush()
+    assert read(writer.path).sizes["t"] == 3
+    writer.append(ds.isel(t=slice(3, 6)))
+    np.testing.assert_array_equal(read(writer.path).t, ds.t)
+
+
+def test_adding_a_block_does_not_look_at_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import h5netcdf
+
+    ds = run_output(6)
+    writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=2)
+    writer.append(ds.isel(t=[0]))
+
+    def visits_all_objects(*args: object, **kwargs: object) -> None:
+        raise AssertionError("opened as netCDF, which takes longer with every block")
+
+    monkeypatch.setattr(h5netcdf, "File", visits_all_objects)
+    writer.append(ds.isel(t=slice(1, 6)))
+    monkeypatch.undo()
+    assert read(writer.path).sizes["t"] == 6
+
+
+def test_a_species_that_appears_later_keeps_the_error_of_each(tmp_path: Path) -> None:
+    ds = run_output(50)[["flux_x"]]
+    late = ds.flux_x.where((ds.species == "electrons") | (ds.t >= ds.t[20]), 0.0)
+    ds["flux_x"] = late.assign_attrs(units="1/(m^2 s)")
+    with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
+        writer.append(ds.isel(t=slice(0, 20)))
+        writer.append(ds.isel(t=slice(20, 50)))
+    error = abs(read(writer.path).flux_x - ds.flux_x).max(["t", "x", "y"])
+    dims = ["t", "x", "y"]
+    span = ds.flux_x.max(dims) - ds.flux_x.min(dims)
+    assert (error <= 1e-3 * span).all() and (error > 0).all()
+
+
+def test_coordinates_over_the_time_are_kept(tmp_path: Path) -> None:
+    ds = run_output(7).assign_coords(step=("t", np.arange(7) * 10))
+    ds = ds.assign_coords(gap=(("t", "x"), np.random.default_rng(1).random((7, 12))))
+    with OutputWriter(tmp_path / "a.nc", compress=1e-2, records=3) as writer:
+        for k in range(7):
+            writer.append(ds.isel(t=[k]))
+    back = read(writer.path)
+    assert set(back.coords) == set(ds.coords)
+    for name in ("step", "gap"):
+        np.testing.assert_array_equal(back[name], ds[name])
+
+
+def test_a_block_can_have_another_method(tmp_path: Path) -> None:
+    ds = run_output(30)[["potential"]]
+    writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=10)
+    for k, method in enumerate(METHODS):
+        writer._tolerances = {"potential": Tolerance(absolute=1e-2, method=method)}
+        writer.append(ds.isel(t=slice(10 * k, 10 * k + 9)))
+        writer._tolerances = {"potential": Tolerance(absolute=1e-2, method=method)}
+        writer.append(ds.isel(t=[10 * k + 9]))
+    back = read(writer.path)
+    assert back.potential.attrs["compression_method"] == ", ".join(METHODS)
+    assert 0 < float(abs(back.potential - ds.potential).max()) <= 1e-2
 
 
 def test_no_block_yet(tmp_path: Path) -> None:
@@ -309,9 +376,36 @@ def test_wrong_records(tmp_path: Path) -> None:
     writer.append(ds)
     with pytest.raises(FormatError, match="not after the last"):
         writer.append(ds)
+    with pytest.raises(FormatError, match="at least one time"):
+        writer.append(ds.isel(t=slice(0, 0)))
+    later = ds.assign_coords(t=("t", ds.t.values + 1.0, {"units": "s"}))
+    swapped = later.assign_coords(species=["ions", "electrons"])
+    moved = later.assign_coords(x=("x", 2 * ds.x.values, {"units": "m"}))
+    for other, name in (
+        (swapped, "species"),
+        (moved, "x"),
+        (later.drop_vars("y"), "y"),
+        (later.assign_coords(z0=1.0), "z0"),
+    ):
+        with pytest.raises(FormatError, match=name):
+            writer.append(other)
+    text = later.assign(phase=("t", ["a", "b", "c", "d"], {"units": "1"}))
+    with pytest.raises(FormatError, match="not numbers"):
+        OutputWriter(tmp_path / "b.nc").append(text)
     for other in (ds.drop_vars("potential"), ds.isel(x=slice(0, 4))):
         with pytest.raises(FormatError, match="potential"):
             writer.append(other)
+
+
+def test_the_units_stay_those_of_the_first_record(tmp_path: Path) -> None:
+    ds = run_output(4)
+    ds["my_own"] = ds.potential.assign_attrs(units="K")  # not a name of the format
+    writer = OutputWriter(tmp_path / "a.nc")
+    writer.append(ds.isel(t=slice(0, 2)))
+    rest = ds.isel(t=slice(2, 4))
+    with pytest.raises(FormatError, match="my_own"):
+        writer.append(rest.assign(my_own=rest.my_own.assign_attrs(units="eV")))
+    writer.append(rest)
 
 
 def test_a_missing_extra_is_an_error_before_the_run(

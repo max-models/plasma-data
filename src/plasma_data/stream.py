@@ -14,8 +14,9 @@ method that suits the block, :mod:`plasma_data.compression`) and appended, and t
 closed. So the memory is that of one block, and a run that is killed between two blocks
 leaves a file with all blocks before; at most ``records`` times are lost.
 
-In the file the root group holds the attributes, the coordinates and the variables without
-``t``; each block is a group of its own, and the root attribute ``plasma_data_blocks``
+In the file the root group holds the attributes and what does not depend on ``t``, as
+netCDF; each block is an HDF5 group of its own, so that adding one takes the same time in a
+long file, and the root attribute ``plasma_data_blocks``
 counts the complete ones. :func:`plasma_data.read` and
 :func:`plasma_data.compression.open_dataset` join them again.
 
@@ -61,8 +62,9 @@ class OutputWriter:
         The file; one that exists is replaced at the first :meth:`append`.
     compress : float, Tolerance or mapping, optional
         The largest error, as in :func:`plasma_data.write`. A relative one is a share of the
-        range of the variable up to the block, so never more than that share of its range
-        over the whole run. By default the blocks are stored exactly.
+        range of the variable up to the block: for no species more than that share of its own
+        range over the whole run. (:func:`plasma_data.write` takes the smallest range of the
+        species for all, also that of one that only appears later.) By default the blocks are stored exactly.
     records : int
         The times per block. More of them compress better and need more memory.
     max_bytes : int
@@ -90,6 +92,9 @@ class OutputWriter:
         self.times = 0
         self._buffer: list[xr.Dataset] = []
         self._last = -math.inf
+        self._started = False
+        #: what does not depend on the time, and the variables that do, of the first records
+        self._static: xr.Dataset | None = None
         self._layout: dict[str, tuple[Any, ...]] = {}
         self._attrs: dict[str, Any] = {}
         self._tolerances: dict[str, Tolerance] = {}
@@ -101,12 +106,16 @@ class OutputWriter:
         """The number of times in the buffer, not in the file yet."""
         return sum(ds.sizes["t"] for ds in self._buffer)
 
-    def _start(self, static: xr.Dataset) -> None:
-        """Make the file, with what does not depend on the time."""
+    def _start(self) -> None:
+        """Make the file, with what does not depend on the time, unless it is there."""
+        if self._started:
+            return
+        assert self._static is not None
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        static = static.copy()
+        static = self._static.copy()
         static.attrs = {**_encodable(static.attrs), BLOCKS: 0}
         static.to_netcdf(self.path, engine="h5netcdf")
+        self._started = True
 
     def append(self, ds: xr.Dataset) -> None:
         """Add records, and write a block when the buffer is full.
@@ -114,42 +123,58 @@ class OutputWriter:
         Parameters
         ----------
         ds : xarray.Dataset
-            One or more times in the output format, with the variables, dims and units of
-            the first call and later times. The variables without ``t`` are stored once, from the first.
+            One or more times in the output format, later than those before, with the
+            variables, dims, units and coordinates of the first call; others are a
+            ``FormatError``. The variables without ``t`` are stored once, from the first
+            call. When writing fails, the records stay in the buffer for the next
+            :meth:`flush`.
         """
-        if "t" not in ds.dims:
-            raise FormatError("records need the dim 't'")
+        if not ds.sizes.get("t"):
+            raise FormatError("records need the dim 't', with at least one time")
         check(ds)
-        recorded = [name for name in ds.data_vars if "t" in ds[name].dims]
-        new = ds[recorded].drop_vars([name for name in ds.coords if name != "t"])
+        fixed = [name for name in ds.variables if "t" not in ds[name].dims]
+        new = ds.drop_vars(fixed)
+        static = ds[fixed]
         layout = {
             str(name): (
                 variable.dims,
                 tuple(n for d, n in variable.sizes.items() if d != "t"),
                 variable.attrs.get("units"),
+                name in ds.coords,
             )
-            for name, variable in new.data_vars.items()
+            for name, variable in new.variables.items()
         }
-        if not self._layout:
+        if self._static is None:
+            strings = [name for name in new.variables if new[name].dtype.kind in "OUS"]
+            if strings:
+                raise FormatError(f"{strings} over 't' are not numbers")
             if self.compress is not None:
                 self._tolerances = compression.chosen_tolerances(new, self.compress)
-            self._start(ds.drop_vars([*recorded, "t"], errors="ignore"))
-            self._layout = layout
-        elif layout != self._layout:
-            changed = sorted(
+        else:
+            changed = {
                 name
                 for name in {*layout, *self._layout}
                 if layout.get(name) != self._layout.get(name)
-            )
-            raise FormatError(f"{changed} differ from the first records")
+            }
+            for name in {*static.coords, *self._static.coords}:
+                if name not in static.coords or name not in self._static.coords:
+                    changed.add(str(name))
+                elif not static[name].variable.equals(self._static[name].variable):
+                    changed.add(str(name))
+            if changed:
+                raise FormatError(f"{sorted(changed)} differ from the first records")
         if not float(ds["t"].values[0]) > self._last:
             raise FormatError(
                 f"the time {float(ds['t'].values[0])} is not after the last record, "
                 f"{self._last}"
             )
+        # from here on the records are the writer's: they stay in the buffer until written
+        if self._static is None:
+            self._static, self._layout = static.copy(deep=True), layout
         self._last = float(ds["t"].values[-1])
         self._attrs = dict(ds.attrs)
         self._buffer.append(new.copy(deep=True))
+        self._start()
         size = sum(record.nbytes for record in self._buffer)
         if self.pending >= self.records or size >= self.max_bytes:
             self.flush()
@@ -177,21 +202,22 @@ class OutputWriter:
         """Write the buffer as a block, also when it is not full."""
         if not self._buffer:
             return
-        import h5netcdf
         import h5py
 
-        joined: dict[Any, Any] = {
-            name: (
-                self._buffer[0][name].dims,
-                np.concatenate(
-                    [record[name].values for record in self._buffer],
-                    axis=self._buffer[0][name].dims.index("t"),
-                ),
-                self._buffer[0][name].attrs,
-            )
-            for name in ["t", *self._layout]
-        }
-        block = xr.Dataset(joined).set_coords("t")
+        self._start()
+        block = xr.Dataset(
+            {
+                name: (
+                    first.dims,
+                    np.concatenate(
+                        [record[name].values for record in self._buffer],
+                        axis=first.dims.index("t"),
+                    ),
+                    first.attrs,
+                )
+                for name, first in self._buffer[0].variables.items()
+            }
+        ).set_coords(list(self._buffer[0].coords))
         tolerances = self._block_tolerances(block)
         if self.blocks % _TRY_EVERY:
             tolerances = {
@@ -207,14 +233,13 @@ class OutputWriter:
         with h5py.File(self.path, "a") as file:
             if name in file:  # left by a write that failed
                 del file[name]
-        out.to_netcdf(
-            self.path, engine="h5netcdf", mode="a", group=name, encoding=encoding
-        )
-        # counted last: a block that is not complete is not read
-        with h5netcdf.File(self.path, "a") as file:
+            compression.write_block(file.create_group(name), out, encoding)
             for key, value in _encodable(self._attrs).items():
-                if key not in file.attrs or np.any(file.attrs[key] != value):
+                if isinstance(value, np.ndarray) and value.dtype.kind == "U":
+                    value = value.astype(h5py.string_dtype())
+                if key not in file.attrs or not np.array_equal(file.attrs[key], value):
                     file.attrs[key] = value
+            # counted last: a block that is not complete is not read
             file.attrs[BLOCKS] = self.blocks + 1
         self.blocks += 1
         self.times += block.sizes["t"]
