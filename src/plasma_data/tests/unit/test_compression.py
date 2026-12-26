@@ -560,7 +560,7 @@ def test_the_error_of_a_selected_species_is_kept(
 ) -> None:
     first = {"flux_x": {"electrons": Tolerance(absolute=1e17)}}
     once = read(write(run, tmp_path / "a.nc", compress=first))[["flux_x"]]
-    assert once.flux_x.attrs["compression_species"] == ["electrons", "ions"]
+    assert once.flux_x.attrs["compression_species"] == '["electrons", "ions"]'
     second = {"flux_x": Tolerance(absolute=1e12, method="knots")}
     for species, expected in (
         (["electrons"], [1e17 + 1e12]),
@@ -569,7 +569,7 @@ def test_the_error_of_a_selected_species_is_kept(
     ):
         back = decoded(compress(once.sel(species=species), second)[0]).flux_x
         np.testing.assert_allclose(back.attrs["compression_error"], expected)
-        assert back.attrs["compression_species"] == species
+        assert json.loads(back.attrs["compression_species"]) == species
     for species, expected in (("electrons", 1e17 + 1e12), ("ions", 1e12)):
         back = decoded(compress(once.sel(species=species), second)[0]).flux_x
         assert back.attrs["compression_error"] == pytest.approx(expected)
@@ -589,3 +589,36 @@ def test_an_encoding_for_a_compressed_variable_is_refused(
         write(run, tmp_path / "a.nc", compress=1e-3, encoding=how)
     path = write(run, tmp_path / "a.nc", compress={"potential": 1e-3}, encoding=how)
     xr.testing.assert_equal(read(path).flux_x, run.flux_x)
+
+
+@pytest.mark.parametrize("how", [{"engine": "scipy"}, {"engine": "h5netcdf"}])
+def test_decompressed_output_is_written_with_any_engine(
+    run: xr.Dataset, tmp_path: Path, how: dict[str, str]
+) -> None:
+    run = run.drop_vars("sample_id")  # netCDF3 has no 64-bit integers
+    back = read(write(run, tmp_path / "a.nc", compress=1e-3))
+    again = read(write(back, tmp_path / "b.nc", **how), **how)
+    for name in ("compression_species", "compression_method"):
+        assert again.flux_x.attrs[name] == back.flux_x.attrs[name]
+    third = decoded(compress(again, {"flux_x": Tolerance(1e-3, method="knots")})[0])
+    np.testing.assert_allclose(
+        third.flux_x.attrs["compression_error"],
+        2 * back.flux_x.attrs["compression_error"],
+        rtol=0.01,
+    )
+
+
+@pytest.mark.parametrize("value", [["a", "b"], "a", 3])
+def test_names_of_species_that_are_not_ours(run: xr.Dataset, value: object) -> None:
+    run.flux_x.attrs.update(
+        compression_method="knots", compression_error=1e17, compression_species=value
+    )
+    tolerance = Tolerance(absolute=1e12, method="knots")
+    back = decoded(compress(run, {"flux_x": tolerance})[0]).flux_x
+    np.testing.assert_allclose(back.attrs["compression_error"], [1e17 + 1e12] * 2)
+
+
+def test_the_byte_order_is_kept(run: xr.Dataset) -> None:
+    run["flux_x"] = run.flux_x.astype(">f8")
+    tolerance = Tolerance(1e-3, method="knots")
+    assert decoded(compress(run, {"flux_x": tolerance})[0]).flux_x.dtype == ">f8"

@@ -687,7 +687,10 @@ def _error_before(
     ours = isinstance(method, str) and all(m in METHODS for m in method.split(", "))
     if not ours or errors.dtype.kind != "f" or not errors.size:
         return np.zeros(count)
-    before = np.atleast_1d(np.asarray(variable.attrs.get("compression_species")))
+    try:
+        before = np.array(json.loads(variable.attrs["compression_species"]), ndmin=1)
+    except (KeyError, TypeError, ValueError):  # not there, or not ours
+        before = np.array([])
     if labels is None or len(labels) != count or before.size != errors.size:
         return np.full(count, errors.max())
     return np.array(
@@ -722,7 +725,7 @@ def _decoded(
     attrs["compression_method"] = ", ".join(m for m in METHODS if m in used)
     attrs["compression_error"] = error
     if "species_of" in recipes[0] and labels is not None:
-        attrs["compression_species"] = labels
+        attrs["compression_species"] = json.dumps(labels, ensure_ascii=False)
     variable.attrs, variable.encoding = attrs, {}
     return variable
 
@@ -758,7 +761,7 @@ def decompress(ds: xr.Dataset) -> xr.Dataset:
     Their attributes ``compression_method`` and ``compression_error`` (the largest error,
     in the units of the variable; with a ``species`` dim an array, 0 for a species stored
     exactly) say what was lost, and ``compression_species`` names the species of the
-    errors, also after some were selected. The error adds to that of an earlier
+    errors (a JSON list: netCDF3 has no lists of strings), also after some were selected. The error adds to that of an earlier
     compression, and attributes of these names that a user set are replaced. A dataset
     without compressed variables comes back as it is.
     """
@@ -850,7 +853,7 @@ def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
             errors = np.max([_error_before(p, size, labels) for p in lossy], axis=0)
             attrs["compression_error"] = errors if species else float(errors[0])
             if species and labels is not None:
-                attrs["compression_species"] = labels
+                attrs["compression_species"] = json.dumps(labels, ensure_ascii=False)
         values = np.concatenate(
             [part.values for part in parts], axis=parts[0].dims.index("t")
         )
