@@ -21,6 +21,11 @@ datasets with fixed names, dims and units:
   current) and fast-ion distributions `f(rho, E, xi)` over
   `(rho, energy, pitch)`; a validator that lists what a dataset gets
   wrong, and netCDF files that are checked on writing and on reading;
+- **compression** (`plasma_data.compression`, with the `compression`
+  extra): fields, moments and marker trajectories stored with a largest
+  error at every value
+  (`plasma_data.write(ds, "run.nc", compress=1e-3)`), decoded by
+  `plasma_data.read`;
 - **mapped grids** (`plasma_data.mapped_grid`, and `plasma_data.struphy`
   for Struphy): fields and markers on structured mapped grids in flux
   coordinates or Struphy’s logical unit cube (`eta1`, `eta2`, `eta3`),

@@ -2,6 +2,8 @@
 
 - :mod:`plasma_data.output`: one ``xarray.Dataset`` layout for model output (fields,
   moments, marker samples, provenance), its validator and netCDF files;
+- :mod:`plasma_data.compression`: fields, moments and marker trajectories stored with a
+  largest error (``write(ds, path, compress=1e-3)``, :class:`~plasma_data.compression.Tolerance`);
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
@@ -50,6 +52,7 @@ from plasma_data.beam_markers import (
     validate_beam_markers,
     write_beam_markers,
 )
+from plasma_data.compression import Tolerance
 from plasma_data.desc import DESC_DIMS, DESC_POLOIDAL, from_desc, is_desc
 from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
 from plasma_data.gempicx import (
@@ -111,6 +114,7 @@ __all__ = [
     "MAPPED_SPATIAL",
     "Placement",
     "RunOutput",
+    "Tolerance",
     "beam_markers",
     "check",
     "check_beam_markers",

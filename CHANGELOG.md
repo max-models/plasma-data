@@ -5,6 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `plasma_data.compression`: fields, moments and marker trajectories stored with a largest error
+  at every value, with `plasma_data.write(ds, path, compress=1e-3)` (a share of each variable's
+  range), a mapping from variable names, or a `Tolerance` (relative or absolute, and the method);
+  also in `RunOutput.to_netcdf`. SZ3, knots in time or a prediction in time, whichever is the
+  smallest; `plasma_data.read` decodes them and records the method and error in the attributes
+  `compression_method` and `compression_error`, `catalog.open` too. Needs the `compression` extra.
+
 ## [0.2.0] - 2026-12-22
 
 The mapped-grid layout for equilibria and fields on flux coordinates, and readers for the output

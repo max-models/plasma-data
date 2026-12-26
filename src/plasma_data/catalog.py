@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from plasma_data._lazy import lazy_module
+from plasma_data.compression import open_dataset
 from plasma_data.output import _code_version, _source, git_hash
 
 if TYPE_CHECKING:
@@ -636,7 +637,8 @@ def open(  # read as catalog.open, next to xarray.open_dataset
     Returns
     -------
     dict of str to xarray.Dataset, or xarray.Dataset
-        ``{name: dataset}`` for every ``.nc`` file (opened lazily), or the one named.
+        ``{name: dataset}`` for every ``.nc`` file (opened lazily), or the one named, with
+        compressed variables decoded (:func:`plasma_data.compression.open_dataset`).
     """
     record = load(run_id, catalog=catalog)
     local = _mirror(mirror) / "raw" / Path(*run_id.split("/"))
@@ -648,8 +650,8 @@ def open(  # read as catalog.open, next to xarray.open_dataset
     if name is not None:
         if name not in names:
             raise CatalogError(f"run {run_id!r} has no file {name}.nc: {names}")
-        return xr.open_dataset(local / f"{name}.nc", **kwargs)
-    return {stem: xr.open_dataset(local / f"{stem}.nc", **kwargs) for stem in names}
+        return open_dataset(local / f"{name}.nc", **kwargs)
+    return {stem: open_dataset(local / f"{stem}.nc", **kwargs) for stem in names}
 
 
 def publish(run_id: str, doi: str, *, catalog: str | Path | None = None) -> RunRecord:

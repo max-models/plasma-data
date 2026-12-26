@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 
 from plasma_data._lazy import lazy_module
+from plasma_data.compression import Tolerance
 from plasma_data.output import AXES, FORMAT, write
 
 if TYPE_CHECKING:
@@ -236,13 +237,21 @@ class RunOutput(ABC):
                 ds[dim].attrs["units"] = units
         return ds
 
-    def to_netcdf(self, path: str | Path, **kwargs: Any) -> Path:
+    def to_netcdf(
+        self,
+        path: str | Path,
+        *,
+        compress: float | Tolerance | Mapping[str, float | Tolerance] | None = None,
+        **kwargs: Any,
+    ) -> Path:
         """Write :meth:`dataset` to the netCDF file ``path`` in the shared format.
 
         Parameters
         ----------
         path : str or Path
             The file to write.
+        compress : float, Tolerance or mapping, optional
+            The largest error of the variables, as in :func:`plasma_data.write`.
         **kwargs
             Passed to :meth:`dataset` (``samples``, ``frame_axes``).
 
@@ -251,7 +260,7 @@ class RunOutput(ABC):
         Path
             The path written.
         """
-        return write(self.dataset(**kwargs), path)
+        return write(self.dataset(**kwargs), path, compress=compress)
 
     def __repr__(self) -> str:
         """Return the class and the available products."""
