@@ -519,3 +519,17 @@ def test_compressed_output_written_again_in_blocks(tmp_path: Path, number: int) 
     errors = read(writer.path).flux_x.attrs["compression_error"]
     assert errors.shape == (number,)
     assert errors[0] == pytest.approx(2e17)
+
+
+def test_a_dataset_that_is_not_in_the_format(tmp_path: Path) -> None:
+    values = np.sin(np.arange(20.0)[:, None, None] * 0.1 + np.arange(48).reshape(6, 8))
+    ds = xr.Dataset({"data": (("t", "vx", "column"), values)}, {"t": np.arange(20.0)})
+    with pytest.raises(FormatError, match="unknown dimensions"):
+        OutputWriter(tmp_path / "a.nc").append(ds)
+    writer = OutputWriter(
+        tmp_path / "a.nc", compress=1e-3, records=8, check_format=False
+    )
+    with writer:
+        writer.append(ds)
+    back = open_dataset(writer.path)["data"]
+    assert 0.0 < abs(back.values - values).max() <= 1e-3 * np.ptp(values)
