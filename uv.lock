@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -1229,6 +1229,21 @@ wheels = [
 ]
 
 [[package]]
+name = "h5netcdf"
+version = "1.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cd/67/cc8c2c5849ad8202b9286b60822f31b5c60b8b3d56bf956d9ec04b453c2a/h5netcdf-1.9.0.tar.gz", hash = "sha256:75c1a74d790867d5c55fcde806cd561fbc5cdb2b5e6b620d628cd5162bd19fbe", size = 88604, upload-time = "2026-12-14T13:11:09.058Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/01/bf3bf9a48ae31db71778f7dfdc50fc3d96a393fe1488017a43505fd4d521/h5netcdf-1.9.0-py3-none-any.whl", hash = "sha256:131c789c9ff42fe824b89ebaa511da2696dfd7a7b1d6a44595b3d96f5ac3cb15", size = 70441, upload-time = "2026-12-14T13:11:07.811Z" },
+]
+
+[[package]]
 name = "h5py"
 version = "3.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1286,6 +1301,23 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/41/8c/bbe98f813722b4873818a8db3e15aa3e625b59278566905ac439725e8070/h5py-3.16.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:346df559a0f7dcb31cf8e44805319e2ab24b8957c45e7708ce503b2ec79ba725", size = 5300253, upload-time = "2026-03-06T13:49:02.033Z" },
     { url = "https://files.pythonhosted.org/packages/32/9e/87e6705b4d6890e7cecdf876e2a7d3e40654a2ae37482d79a6f1b87f7b92/h5py-3.16.0-cp314-cp314t-win_amd64.whl", hash = "sha256:4c6ab014ab704b4feaa719ae783b86522ed0bf1f82184704ed3c9e4e3228796e", size = 3381671, upload-time = "2026-03-06T13:49:04.351Z" },
     { url = "https://files.pythonhosted.org/packages/96/91/9fad90cfc5f9b2489c7c26ad897157bce82f0e9534a986a221b99760b23b/h5py-3.16.0-cp314-cp314t-win_arm64.whl", hash = "sha256:faca8fb4e4319c09d83337adc80b2ca7d5c5a343c2d6f1b6388f32cfecca13c1", size = 2740706, upload-time = "2026-03-06T13:49:06.347Z" },
+]
+
+[[package]]
+name = "hdf5plugin"
+version = "7.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h5py" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/79/80/abb8ca79a3fde2991703d8832f47954363333ee948cbdf32d3337c36edb4/hdf5plugin-7.1.0.tar.gz", hash = "sha256:dc4aa9576bf5770d773be9309a060ccf2f0ce2f0031f2b369f566d2662ec2fb3", size = 74761431, upload-time = "2026-09-01T14:39:07.699Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1f/f4/f6ddc8b802d0025459429d20a3ff75264da7dd9a248a17baf43035a8c618/hdf5plugin-7.1.0-py3-none-macosx_10_13_x86_64.whl", hash = "sha256:8e9e2011f5394d0516b67756b79a7a4eda389e9e628badbbad191bd211b3a4e3", size = 7156241, upload-time = "2026-09-01T14:38:43.742Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/af/8244d480b2096e8ce79e22c1d1472bf43ad10fb1e55a044334b0b2a69456/hdf5plugin-7.1.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:af2347557359a1f45e703e6465aa033336cc0f10dc8a3b4d5e11c7721cb1faa6", size = 6059333, upload-time = "2026-09-01T14:38:45.964Z" },
+    { url = "https://files.pythonhosted.org/packages/35/54/870f7481eb44431d5b713383a2ecca9c3c6d406b4c921fba032e6b59bd89/hdf5plugin-7.1.0-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5d81d24069e4c3368f18f5bd067f58c4ee625fe6b91a7ed18212fde95cdcb9c9", size = 43813008, upload-time = "2026-09-01T14:38:49.726Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/97/5994c288a8987bd289ad518b8bf9c64468bd1795b43493ff432fdaf87b60/hdf5plugin-7.1.0-py3-none-manylinux_2_27_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:059266f69c61d929e1ba7d860aa3c977dbcbf513a3c84f5637e6cde3a59ad36d", size = 46549915, upload-time = "2026-09-01T14:38:54.536Z" },
+    { url = "https://files.pythonhosted.org/packages/26/56/3f788afb8d7fc451d20a66a64ea58bbe189f6f11780b28ba09148974fb33/hdf5plugin-7.1.0-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9d4cf36434819fae53e4da432f0287ebaeb02386ab97b73d261092efbab12247", size = 46397731, upload-time = "2026-09-01T14:38:59.387Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/3e/b3a66a07d99b52cfaf9d64ccaf7667ce7d75ec733d6c0ab6755eaa3944a1/hdf5plugin-7.1.0-py3-none-win_amd64.whl", hash = "sha256:fb4555696340a0dceb16f48ae5b65479f6a92ca90190ffeafc41905f17f5e325", size = 3682141, upload-time = "2026-09-01T14:39:02.131Z" },
 ]
 
 [[package]]
@@ -2980,6 +3012,54 @@ wheels = [
 ]
 
 [[package]]
+name = "pcodec"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e1/76/8d20577b28c0443f625f6d5bd6ed45100f49479c246c5afb4e77cdf25556/pcodec-1.1.0.tar.gz", hash = "sha256:71d306ff461d7089fcf578649212afc6f78307b2a78d9c44d819a7eddeb3bfd0", size = 176262, upload-time = "2026-11-03T04:04:24.256Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/09/93b03e2da8183478b268c96980f2e5ca1165e18d9e9b2c601a2b51aa0b10/pcodec-1.1.0-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:289791c71b739258dcf1dade34fe59e11e99dce8777c55a11dd8b6894b51953c", size = 563281, upload-time = "2026-11-03T04:04:16.155Z" },
+    { url = "https://files.pythonhosted.org/packages/04/61/bcca72eef6455de3cb2ede524a08e1d13eefbfbae437b7aa43e076b404a9/pcodec-1.1.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:68f6e2f0e935c7690b4b4f4706420b7e5a6636d72b946dfa105a5488792ed02d", size = 531051, upload-time = "2026-11-03T04:04:07.837Z" },
+    { url = "https://files.pythonhosted.org/packages/15/99/9c102e76e209697b8123dd7034db7530ffd616f09691f80c9ed97b33b048/pcodec-1.1.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:86011fd50a5d478ec40f1d53991fe113661c48de20c6f873a1554197f78a7b80", size = 548835, upload-time = "2026-11-03T04:03:50.493Z" },
+    { url = "https://files.pythonhosted.org/packages/63/2c/d4db7132d6f1e78c3a4b5b6c53ba6c33362acf526b9f231278bb6dab98cd/pcodec-1.1.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5e4cc44b320b541f6535d0cdf151e32b3865b03459ab7eb077ac07c21a240dee", size = 586861, upload-time = "2026-11-03T04:03:59.11Z" },
+    { url = "https://files.pythonhosted.org/packages/32/7f/8d2a2ba394d7b7c6b2bd1f83d8f21a2aee734a8c63e64a6fe98b74e2eaa6/pcodec-1.1.0-cp311-cp311-win_amd64.whl", hash = "sha256:5aa73a256ebe481a1c34c9be5a75f8815fb8c9fd6f7ef576f10f5b5833cb2ef7", size = 481321, upload-time = "2026-11-03T04:04:25.343Z" },
+    { url = "https://files.pythonhosted.org/packages/51/f1/ea5f88b9ee8bc44b2f1b52fdf3b64fa6149d5b4a2b0007ec3d21653f41ed/pcodec-1.1.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:3489165c09c2e3fa92e1e56521a16d5cc815e4ede2ef3ae3ab8349f7e1ff0771", size = 558336, upload-time = "2026-11-03T04:04:17.339Z" },
+    { url = "https://files.pythonhosted.org/packages/df/ba/9182e89e72368cbe94529896e946bae4c4c3f6eb1dafe3be644af65c84c2/pcodec-1.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:509359ea9aded527d65728076433670f1cafa61f9468992d4c27f1b438ff5487", size = 522941, upload-time = "2026-11-03T04:04:09.201Z" },
+    { url = "https://files.pythonhosted.org/packages/30/8f/f12bf23ef0918a8a0956da23b201fa9b70e2dbffebf1df19f57ba2d65b3e/pcodec-1.1.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:544c32523cd28a3e95abe3312869a85f4ea2356a86a92283cae5de20131db69a", size = 545121, upload-time = "2026-11-03T04:03:52.01Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/b7/feccf121a86b4b57454da136dfb1e2eb5b44c8b2beb78120b8f19f859e6e/pcodec-1.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e51ed62a6f5e5630f32197c1705c8b6cd0d3085d50a7f165ba259aae1f1b354e", size = 585558, upload-time = "2026-11-03T04:04:00.25Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/86/da36c309ffe2426193329a922f228a93d4ef381ca8673d893abef0e90207/pcodec-1.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:5ff4af332ef7035d05b821146dd86377b61378640c7064d17c432f0a538f9a7b", size = 479888, upload-time = "2026-11-03T04:04:26.469Z" },
+    { url = "https://files.pythonhosted.org/packages/10/86/0d29a15873bf4f0dd951b5c325305b5c7a7be1e451bec5dddb6c6638bb83/pcodec-1.1.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:dd5ec2f2fbd597b55805a5da736f27776c80ebceab5e643edc67f059f9498b6d", size = 558361, upload-time = "2026-11-03T04:04:18.457Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/4e/f737a37291060961eca52694d42b04c3d3bbef3a89b0175b7e459bf461c7/pcodec-1.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:8225d82e63081b793aa9e42494218fb3a9e7c37f9629dee8bea201c672a11098", size = 523172, upload-time = "2026-11-03T04:04:10.53Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/da/f753e857f8103938f4e8add13965f1776c6fc09369584f4a3738a632a1c7/pcodec-1.1.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b2819c1debbe851151b034be1499c000e9e251b3f18c1f1c4bb1e5e08dff51c4", size = 545292, upload-time = "2026-11-03T04:03:53.127Z" },
+    { url = "https://files.pythonhosted.org/packages/39/5c/795073a7ecdddc75fd3c67688e44cd50a9860c7c0bd5627162f1eed08e29/pcodec-1.1.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c212142c8da9e860bab2d03aedab4d5acf08e82abed8a1e0feeb807705d65c87", size = 585969, upload-time = "2026-11-03T04:04:01.397Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/43/aaac38a2d6f07a5077405ae08bf1a0819b775655176aa7f63d1739b1a4cd/pcodec-1.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:529797e4c12ab3efc23893184c57047b692b635e62d5462a8e5a63b487ba1e0c", size = 480507, upload-time = "2026-11-03T04:04:27.496Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/fb/b97f31353d7ed2591aacc6362876723ba8c39419659675e3f4b500dd0a7f/pcodec-1.1.0-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:0052fa7d9e0432f335f60da710623214a48fd66b2cf67f4e2e1ffbef24ac29ea", size = 557684, upload-time = "2026-11-03T04:04:19.598Z" },
+    { url = "https://files.pythonhosted.org/packages/be/b2/3959c2b8633a4b517492476ed00378b2df4969c06b30b7700de1bf20b861/pcodec-1.1.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:b51fad27674f5fc6fccd73a4078ab111e21bb8443d9899c2bed9acb1eb4a03ef", size = 522433, upload-time = "2026-11-03T04:04:11.764Z" },
+    { url = "https://files.pythonhosted.org/packages/34/a5/4846e016d04ce3d390cd021365ba3456864a32aed9b9429776b604fc20f4/pcodec-1.1.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ef080a3194f76e81126365ae509c2ceb910515e82757dde96501ef108eb3e686", size = 543286, upload-time = "2026-11-03T04:03:54.232Z" },
+    { url = "https://files.pythonhosted.org/packages/df/20/b0d3192d96398785853fd8bea235ae69b859b6aab7f753e38fe58d68640c/pcodec-1.1.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:054c13fc116fbe1997ac0a95fd157c86a12222565d613710a245670731f623fb", size = 583320, upload-time = "2026-11-03T04:04:02.7Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/f9/99208b1e9f0564ad4b9e1920751c3422cab67e8e404193ca0712e9aed33a/pcodec-1.1.0-cp314-cp314-win_amd64.whl", hash = "sha256:e41267abbfc4f061329f5189d6d8124255249dc69950f9e78dd7462cd17f58d5", size = 476944, upload-time = "2026-11-03T04:04:28.554Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/c9/c464eaa17e22bc624a4f19c5aeba0953d229ab731ee125db31d3b77ddcea/pcodec-1.1.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:724f7517c8a433f5b50b2a57e03eab7ec04adfef73541ca7488469839fee628c", size = 557739, upload-time = "2026-11-03T04:04:20.831Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/92/e85454cb1f2dfe0ec07a34f07ee547821da81106225bae7c08c86d765be9/pcodec-1.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:24bf948e6fbd51daf4df3c85254457b75ce667fc560bbbdc2b1ea964157a4476", size = 522339, upload-time = "2026-11-03T04:04:12.882Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/3f/136a771d3b4832ee9ede2a8577686d938ab74b18456473e72a05510d7a4e/pcodec-1.1.0-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:98f7befb70d5f281e2d402c3c8a04fad6d5b9bc537749b19862014ad86e243d4", size = 542764, upload-time = "2026-11-03T04:03:55.359Z" },
+    { url = "https://files.pythonhosted.org/packages/39/40/b06a5f73ca315ad8f3e053d8f47a10fa0e9d7deb9994c85b469f15ae5e11/pcodec-1.1.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:82e5a1e1533f3f9203f02d7dec8e60c4a66b1d53d67ee3ed2c72571b769f243a", size = 582889, upload-time = "2026-11-03T04:04:03.778Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/7f/71a2c8d6f2628f5ff8df22bf61628440a710bf6d3638387ce3e3afa4b014/pcodec-1.1.0-cp314-cp314t-win_amd64.whl", hash = "sha256:e2f51d8bb9db9b3f9396f25f6f84e6d7afc5d2e60f024366dd3244b296b86ca5", size = 475860, upload-time = "2026-11-03T04:04:29.676Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/72/6947a2be71499543af2b80d581cd5667315a2dcdca6e3731c27d41726ce1/pcodec-1.1.0-cp315-cp315-macosx_10_12_x86_64.whl", hash = "sha256:4183d0c44d02540063c7e890ecb393549d3eb407463831f2d21ea00247185e4f", size = 557780, upload-time = "2026-11-03T04:04:22.022Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/3a/e20c637b99377cc6ca947acd489b341129c5c1d4654940a4156433337cc7/pcodec-1.1.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:659de2b3f2ee271c80613b83a03f61fed54ee67542e335f5f39e40498618f709", size = 522856, upload-time = "2026-11-03T04:04:13.948Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/fd/b50c2555248991c2d716100c91e53351913d613147257ec718374a058bc8/pcodec-1.1.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b07e20b1655c788eac96ff0cbec6a20fb5e64f498a87ab359109cd1003959b8e", size = 543135, upload-time = "2026-11-03T04:03:56.507Z" },
+    { url = "https://files.pythonhosted.org/packages/40/7e/77e3a36cbe746c23e45e1c9ed20adcb1048b4764f6a8d630472a63233b5f/pcodec-1.1.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6a2c572af8767f16c1e1a32d07b3e2d4d90653c1615acf0056cf8f5e36ab6a02", size = 583182, upload-time = "2026-11-03T04:04:05.037Z" },
+    { url = "https://files.pythonhosted.org/packages/80/52/034475158aba1fb194cf0dc022f9343ff42567b3fd65285a0cf4c39efcb4/pcodec-1.1.0-cp315-cp315-win_amd64.whl", hash = "sha256:d9e5eb861b97183220d449535b91230167682c1b42a02e0b9e3db8f55a05f394", size = 476940, upload-time = "2026-11-03T04:04:30.956Z" },
+    { url = "https://files.pythonhosted.org/packages/67/c8/9f61ddae5bc3805ed8cca9947ebca94484f4c07c9a0e84259f1759d28068/pcodec-1.1.0-cp315-cp315t-macosx_10_12_x86_64.whl", hash = "sha256:ccbdeccb84ae79b245b79195a24a296f75d2c3d715b4358a8f0e50ca55b18647", size = 557382, upload-time = "2026-11-03T04:04:23.205Z" },
+    { url = "https://files.pythonhosted.org/packages/49/cb/30b554c21c2e802a790d42d9969bda3a7de44ad0b857650d0dc2fb47a66b/pcodec-1.1.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:7d70c3b391bf0ba00082644fd4f898b40fab6fc84ac4a8ed32b2d47654eaaaf1", size = 522135, upload-time = "2026-11-03T04:04:15.085Z" },
+    { url = "https://files.pythonhosted.org/packages/de/04/ff8a93dd8fe1b23fd0780d37315035b55fee8813bfb47f4781dc98d4f9b0/pcodec-1.1.0-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b513dc4c3b70a325cbfdebc850bfad0867715b962b87f603e54e9f6b05bc456f", size = 542462, upload-time = "2026-11-03T04:03:57.998Z" },
+    { url = "https://files.pythonhosted.org/packages/22/5d/5cd06499861d274e66096d83c1769e2fca92f5f23384fa047457982bdb21/pcodec-1.1.0-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5cd7f5dd5e31374914dd40d2ea731cc62983acde10ddf104b82d3398133c126b", size = 582748, upload-time = "2026-11-03T04:04:06.664Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/93/06db74f47c7a852f375d36f684baf6f600a6c7ba099213210549d45e311b/pcodec-1.1.0-cp315-cp315t-win_amd64.whl", hash = "sha256:a423451fe2e6234fd0b931b47435473d3e4a7a44ea4b3171d43911747b023756", size = 475305, upload-time = "2026-11-03T04:04:32.168Z" },
+]
+
+[[package]]
 name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3176,9 +3256,17 @@ catalog = [
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+compression = [
+    { name = "h5netcdf" },
+    { name = "h5py" },
+    { name = "hdf5plugin" },
+    { name = "pcodec" },
+]
 dev = [
     { name = "griffe" },
+    { name = "h5netcdf" },
     { name = "h5py" },
+    { name = "hdf5plugin" },
     { name = "ipykernel", version = "7.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ipykernel", version = "7.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "jupyterlab" },
@@ -3191,6 +3279,7 @@ dev = [
     { name = "openpmd-validator" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pcodec" },
     { name = "plasma-plots", extra = ["web"] },
     { name = "pre-commit" },
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3203,7 +3292,9 @@ dev = [
 ]
 docs = [
     { name = "griffe" },
+    { name = "h5netcdf" },
     { name = "h5py" },
+    { name = "hdf5plugin" },
     { name = "ipykernel", version = "7.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ipykernel", version = "7.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "kaleido" },
@@ -3213,6 +3304,7 @@ docs = [
     { name = "nbformat" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pcodec" },
     { name = "plasma-plots", extra = ["web"] },
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3221,11 +3313,14 @@ openpmd = [
     { name = "h5py" },
 ]
 test = [
+    { name = "h5netcdf" },
     { name = "h5py" },
+    { name = "hdf5plugin" },
     { name = "openpmd-api", marker = "python_full_version >= '3.11'" },
     { name = "openpmd-validator" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pcodec" },
     { name = "plasma-plots" },
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3236,7 +3331,10 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "griffe", marker = "extra == 'docs'" },
+    { name = "h5netcdf", marker = "extra == 'compression'" },
+    { name = "h5py", marker = "extra == 'compression'" },
     { name = "h5py", marker = "extra == 'openpmd'" },
+    { name = "hdf5plugin", marker = "extra == 'compression'", specifier = ">=5" },
     { name = "ipykernel", marker = "extra == 'docs'" },
     { name = "jupyterlab", marker = "extra == 'dev'" },
     { name = "kaleido", marker = "extra == 'docs'" },
@@ -3250,9 +3348,11 @@ requires-dist = [
     { name = "openpmd-validator", marker = "extra == 'test'" },
     { name = "pandas", marker = "extra == 'catalog'" },
     { name = "pandas", marker = "extra == 'docs'" },
-    { name = "plasma-data", extras = ["analysis", "catalog", "docs", "test"], marker = "extra == 'dev'" },
-    { name = "plasma-data", extras = ["analysis", "catalog", "openpmd"], marker = "extra == 'test'" },
+    { name = "pcodec", marker = "extra == 'compression'", specifier = ">=0.3" },
+    { name = "plasma-data", extras = ["analysis", "catalog", "compression", "docs", "test"], marker = "extra == 'dev'" },
+    { name = "plasma-data", extras = ["analysis", "catalog", "compression", "openpmd"], marker = "extra == 'test'" },
     { name = "plasma-data", extras = ["catalog"], marker = "extra == 'docs'" },
+    { name = "plasma-data", extras = ["compression"], marker = "extra == 'docs'" },
     { name = "plasma-data", extras = ["openpmd"], marker = "extra == 'docs'" },
     { name = "plasma-plots", marker = "extra == 'analysis'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
     { name = "plasma-plots", extras = ["web"], marker = "extra == 'docs'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
@@ -3267,7 +3367,7 @@ requires-dist = [
     { name = "scope-profiler", git = "https://github.com/max-models/scope-profiler?branch=devel" },
     { name = "xarray" },
 ]
-provides-extras = ["analysis", "catalog", "openpmd", "adios2", "dev", "docs", "test"]
+provides-extras = ["analysis", "catalog", "compression", "openpmd", "adios2", "dev", "docs", "test"]
 
 [[package]]
 name = "plasma-plots"

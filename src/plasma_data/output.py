@@ -101,6 +101,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import scope_profiler as sp
 
+from plasma_data import compression
 from plasma_data._common import (
     AXES,
     FRAMES,
@@ -111,6 +112,7 @@ from plasma_data._common import (
 )
 from plasma_data._lazy import lazy_module
 from plasma_data._profiling import PROFILE_TAGS
+from plasma_data.compression import Tolerance
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -599,7 +601,13 @@ def _encodable(attrs: Mapping[str, Any]) -> dict[str, Any]:
 
 
 @sp.profile("plasma_data.write", tags=PROFILE_TAGS)
-def write(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
+def write(
+    ds: xr.Dataset,
+    path: str | Path,
+    *,
+    compress: float | Tolerance | Mapping[str, float | Tolerance] | None = None,
+    **kwargs: Any,
+) -> Path:
     """Check ``ds`` and write it to the netCDF file ``path``.
 
     Parameters
@@ -608,6 +616,10 @@ def write(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
         A dataset in the format, with provenance.
     path : str or Path
         The file to write.
+    compress : float, Tolerance or mapping, optional
+        The largest error of the variables over ``t``, as a share of their range, or a
+        mapping from variable names to errors (:mod:`plasma_data.compression`). By default
+        everything is stored exactly.
     **kwargs
         Passed to ``xarray.Dataset.to_netcdf`` (``engine``, ``encoding``, ...).
 
@@ -620,13 +632,18 @@ def write(ds: xr.Dataset, path: str | Path, **kwargs: Any) -> Path:
     path = Path(path)
     out = ds.copy()
     out.attrs = _encodable(ds.attrs)
+    if compress is not None:
+        if kwargs.setdefault("engine", "h5netcdf") != "h5netcdf":
+            raise ValueError("compressed files are written with engine='h5netcdf'")
+        out, encoding = compression.compress(out, compress)
+        kwargs["encoding"] = {**encoding, **(kwargs.get("encoding") or {})}
     out.to_netcdf(path, **kwargs)
     return path
 
 
 @sp.profile("plasma_data.read", tags=PROFILE_TAGS)
 def read(path: str | Path, **kwargs: Any) -> xr.Dataset:
-    """Read a dataset written by :func:`write` and check it.
+    """Read a dataset written by :func:`write`, decompress it and check it.
 
     Parameters
     ----------
@@ -641,7 +658,13 @@ def read(path: str | Path, **kwargs: Any) -> xr.Dataset:
         The dataset, loaded into memory; ``mass`` and ``charge`` as lists.
     """
     with xr.open_dataset(path, **kwargs) as opened:
-        ds = opened.load()
+        ds = None if compression.needs_filter(opened) else opened.load()
+    if ds is None:
+        # the filter is known to the HDF5 library of h5py, not to that of netCDF4
+        compression.load_filters()
+        with xr.open_dataset(path, **{**kwargs, "engine": "h5netcdf"}) as opened:
+            ds = opened.load()
+    ds = compression.decompress(ds)
     for key in ("mass", "charge"):
         if key in ds.attrs:
             ds.attrs[key] = np.atleast_1d(ds.attrs[key]).tolist()
