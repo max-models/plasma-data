@@ -177,6 +177,19 @@ def test_the_method_of_a_block_is_kept_and_tried_again(
     assert kept[1] == kept[2] and kept[1] in first
 
 
+def test_a_method_that_fails_is_not_kept(tmp_path: Path) -> None:
+    ds = run_output(30)[["potential"]]
+    values = ds.potential.values.copy()
+    values[10:20, 0, 0] = np.inf  # this block is stored exactly, and so are those after
+    values[20:] = np.nan
+    ds["potential"] = ds.potential.copy(data=values)
+    with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
+        for k in range(0, 30, 10):
+            writer.append(ds.isel(t=slice(k, k + 10)))
+            assert ("potential" in writer._methods) == (k == 0)
+    np.testing.assert_array_equal(read(writer.path).potential[10:], values[10:])
+
+
 def test_without_compression_the_blocks_are_exact(tmp_path: Path) -> None:
     ds = run_output(7)
     with OutputWriter(tmp_path / "a.nc", records=3) as writer:

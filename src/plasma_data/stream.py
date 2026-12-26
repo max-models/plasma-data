@@ -201,7 +201,8 @@ class OutputWriter:
                 for key, tolerance in tolerances.items()
             }
         out, encoding = compression.compress(block, tolerances)
-        self._methods.update(compression.methods_of(out))
+        # a variable that this block stored exactly tries all methods in the next
+        self._methods = compression.methods_of(out)
         name = block_name(self.blocks)
         with h5py.File(self.path, "a") as file:
             if name in file:  # left by a write that failed
