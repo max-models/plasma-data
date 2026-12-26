@@ -720,7 +720,14 @@ def _read_block(group: Any) -> xr.Dataset:
     """Return what :func:`write_block` stored."""
     variables, coordinates = {}, []
     for name, data in group.items():
-        attrs = dict(data.attrs)
+        attrs = {}
+        for key, value in data.attrs.items():
+            if isinstance(value, np.ndarray):  # in the form that netCDF returns them
+                if value.size == 1:
+                    value = value.reshape(-1)[0]
+                elif value.dtype.kind == "O":
+                    value = value.tolist()
+            attrs[key] = value
         dims, is_coordinate = json.loads(attrs.pop(_LAYOUT))
         variables[name] = (dims, data[...], attrs)
         if is_coordinate:

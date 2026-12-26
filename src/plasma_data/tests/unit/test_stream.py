@@ -389,9 +389,11 @@ def test_wrong_records(tmp_path: Path) -> None:
     ):
         with pytest.raises(FormatError, match=name):
             writer.append(other)
-    text = later.assign(phase=("t", ["a", "b", "c", "d"], {"units": "1"}))
-    with pytest.raises(FormatError, match="not numbers"):
-        OutputWriter(tmp_path / "b.nc").append(text)
+    dates = np.datetime64("2026-01-01", "ns") + np.arange(4)
+    for values in (["a", "b", "c", "d"], dates):
+        other = later.assign_coords(label=("t", values))
+        with pytest.raises(FormatError, match="not numbers"):
+            OutputWriter(tmp_path / "b.nc").append(other)
     for other in (ds.drop_vars("potential"), ds.isel(x=slice(0, 4))):
         with pytest.raises(FormatError, match="potential"):
             writer.append(other)
@@ -406,6 +408,36 @@ def test_the_units_stay_those_of_the_first_record(tmp_path: Path) -> None:
     with pytest.raises(FormatError, match="my_own"):
         writer.append(rest.assign(my_own=rest.my_own.assign_attrs(units="eV")))
     writer.append(rest)
+
+
+def test_axes_of_equal_length_are_not_exchanged(tmp_path: Path) -> None:
+    ds = run_output(4).isel(x=slice(0, 9))
+    ds = ds.assign_coords(y=("y", ds.x.values, {"units": "m"}))
+    along_x = ds.potential[:, :, 0]
+    # a variable of one's own: the format fixes the order for its names
+    bare = ds.drop_vars(list(ds.data_vars))
+    first, later = slice(0, 2), slice(2, 4)
+    writer = OutputWriter(tmp_path / "a.nc")
+    writer.append(bare.assign(my_own=along_x).isel(t=first))
+    along_y = (("t", "y"), along_x.values, {"units": "V"})
+    with pytest.raises(FormatError, match="my_own.*differ from the first"):
+        writer.append(bare.assign(my_own=along_y).isel(t=later))
+    writer.append(bare.assign(my_own=along_x).isel(t=later))
+
+
+def test_attributes_come_back_as_from_write(tmp_path: Path) -> None:
+    ds = run_output(4)
+    attrs = {"names": ["a", "b"], "one": ["a"], "level": [1.0], "range": [1.0, 2.0]}
+    ds["potential"] = ds.potential.assign_attrs(attrs)
+    with OutputWriter(tmp_path / "a.nc", records=2) as writer:
+        writer.append(ds)
+    once = read(write(ds, tmp_path / "b.nc", engine="h5netcdf")).potential.attrs
+    live = read(writer.path).potential.attrs
+    assert {k: type(v) for k, v in live.items()} == {
+        k: type(v) for k, v in once.items()
+    }
+    for key, value in once.items():
+        assert np.array_equal(live[key], value)
 
 
 def test_a_missing_extra_is_an_error_before_the_run(

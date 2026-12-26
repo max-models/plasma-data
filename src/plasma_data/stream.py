@@ -145,9 +145,11 @@ class OutputWriter:
             for name, variable in new.variables.items()
         }
         if self._static is None:
-            strings = [name for name in new.variables if new[name].dtype.kind in "OUS"]
-            if strings:
-                raise FormatError(f"{strings} over 't' are not numbers")
+            others = [
+                name for name in new.variables if new[name].dtype.kind not in "biuf"
+            ]
+            if others:
+                raise FormatError(f"{others} over 't' are not numbers")
             if self.compress is not None:
                 self._tolerances = compression.chosen_tolerances(new, self.compress)
         else:
