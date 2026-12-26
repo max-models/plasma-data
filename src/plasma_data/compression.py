@@ -12,7 +12,13 @@ value, so also at every recorded time. :func:`plasma_data.write` compresses with
     )
     ds = plasma_data.read("run.nc")
 
-Three methods, of which ``"auto"`` keeps the smallest result per variable:
+Every species of a variable is compressed on its own: a number is a share of its own range,
+so that neither the ions' flux is lost next to the electrons' nor the electrons' stored too
+precisely. A mapping gives an error per species, and one it does not name is kept exactly::
+
+    compress={"sample_x": {"electrons": 1e-3, "ions": Tolerance(absolute=1e-6)}}
+
+Three methods, of which ``"auto"`` keeps the smallest result per variable and species:
 
 - ``"sz3"``: the SZ3 compressor as an HDF5 filter, which uses the neighbours in space and
   time. The best for most fields; any HDF5 reader with ``hdf5plugin`` opens it.
@@ -27,8 +33,10 @@ Three methods, of which ``"auto"`` keeps the smallest result per variable:
 The integers of the last two are packed with pcodec and stored as a byte variable that only
 :func:`decompress` understands. Their encoding and decoding are NumPy operations over all
 series at once, and every result is decoded and compared with the original before it is
-kept: one that misses the error is not used. A variable that no method makes smaller, or
-that has infinities, is stored without loss.
+kept: one that misses the error is not used. A species, or a variable without the dim, that
+no method makes smaller, that is constant or that has infinities is stored without loss.
+
+In the file a variable with species is one variable per species, ``flux_x_species_0``, ...
 
 :func:`compress` and :func:`decompress` work on any ``xarray.Dataset``. Needs the
 ``compression`` extra: ``uv pip install "plasma-data[compression]"``.
@@ -43,7 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 import numpy as np
 
@@ -61,11 +69,14 @@ METHODS = ("sz3", "knots", "prediction")
 
 #: The attribute of a compressed variable in a file: how to decode it, as JSON.
 ATTRIBUTE = "plasma_data_compression"
-_VERSION = 1
+_VERSION = 2
 #: The root attribute of a file written in blocks: the number of complete ones.
 BLOCKS = "plasma_data_blocks"
 #: The attribute of a variable in a block: its dims, and whether it is a coordinate.
 _LAYOUT = "plasma_data_layout"
+
+#: The error of one variable, as a user gives it.
+_Error: TypeAlias = "float | Tolerance | Mapping[Any, float | Tolerance]"
 
 #: The orders of the recurrences tried by the prediction, and the fixed point of their
 #: coefficients (integers, so that every machine decodes the same numbers).
@@ -87,28 +98,30 @@ _SZ3_ARRAY_DIMS = 5
 _FIT_SAMPLES = 50_000
 
 
-def ranges(variable: xr.DataArray) -> np.ndarray:
-    """Return the smallest and largest value of a variable, per species.
+def split_species(variable: xr.DataArray) -> list[xr.DataArray]:
+    """Return the parts of a variable that are compressed on their own.
 
     Parameters
     ----------
     variable : xarray.DataArray
-        The variable, with a ``species`` dim or without.
+        The variable.
 
     Returns
     -------
-    numpy.ndarray
-        ``(species, 2)``, or ``(1, 2)`` without the dim; NaN for no values.
+    list of xarray.DataArray
+        One per species, without the dim, or the variable itself when it has no such dim.
     """
-    axis = variable.dims.index("species") if "species" in variable.dims else None
-    values = np.asarray(variable.values, dtype=float)
-    parts = [values] if axis is None else list(np.moveaxis(values, axis, 0))
-    limits = np.full((len(parts), 2), np.nan)
-    for row, part in zip(limits, parts, strict=True):
-        known = part[~np.isnan(part)]
-        if known.size:
-            row[:] = known.min(), known.max()
-    return limits
+    if "species" not in variable.dims:
+        return [variable]
+    count = variable.sizes["species"]
+    return [variable.isel(species=i, drop=True) for i in range(count)]
+
+
+def value_range(part: xr.DataArray) -> tuple[float, float]:
+    """Return the smallest and largest value; NaN for no values."""
+    values = np.asarray(part.values, dtype=float)
+    known = values[~np.isnan(values)]
+    return (float(known.min()), float(known.max())) if known.size else (np.nan, np.nan)
 
 
 @dataclass(frozen=True)
@@ -118,10 +131,8 @@ class Tolerance:
     Parameters
     ----------
     relative : float, optional
-        The error as a share of the variable's range (largest minus smallest value). With a
-        ``species`` dim, of the smallest range of a species, so that the ions' flux is not
-        lost next to the electrons'. A species that is constant does not count, and is
-        stored exactly.
+        The error as a share of the range (largest minus smallest value), with a
+        ``species`` dim of each species' own. A constant one is stored exactly.
     absolute : float, optional
         The error in the units of the variable. Give one of the two.
     method : str
@@ -142,21 +153,16 @@ class Tolerance:
         if self.method not in ("auto", *METHODS):
             raise ValueError(f"unknown method {self.method!r}, not in {METHODS}")
 
-    def error(self, variable: xr.DataArray) -> float:
-        """Return the largest error in the variable's units; 0 for a constant one."""
+    def error(self, smallest: float, largest: float) -> float:
+        """Return the largest error for a range; 0 when a relative one has no range."""
         if self.absolute is not None:
             return float(self.absolute)
-        return self.error_of(ranges(variable))
-
-    def error_of(self, limits: np.ndarray) -> float:
-        """Return the largest error for the :func:`ranges` of a variable."""
-        if self.absolute is not None:
-            return float(self.absolute)
-        assert self.relative is not None
         with np.errstate(over="ignore", invalid="ignore"):
-            spans = limits[:, 1] - limits[:, 0]  # an infinite one is stored exactly
-        spans = spans[spans > 0.0]
-        return self.relative * float(spans.min()) if spans.size else 0.0
+            span = np.float64(largest) - np.float64(smallest)
+        if not 0.0 < span < math.inf:
+            return 0.0
+        assert self.relative is not None
+        return self.relative * float(span)
 
 
 _NEEDED = 'compressed variables need {}: uv pip install "plasma-data[compression]"'
@@ -388,38 +394,10 @@ def _filled(values: np.ndarray, missing: np.ndarray) -> np.ndarray:
     return filled
 
 
-def _constant_species(variable: xr.DataArray) -> dict[str, float]:
-    """Return the value of each species that has only one, by its index."""
-    constant = {}
-    if "species" in variable.dims:
-        for i in range(variable.sizes["species"]):
-            part = variable.isel(species=i).values
-            known = part[~np.isnan(part)]
-            if known.size and np.all(known == known[0]):
-                constant[str(i)] = float(known[0])
-    return constant
-
-
-def _restored(
-    values: np.ndarray, dims: tuple[Any, ...], recipe: Mapping[str, Any]
-) -> np.ndarray:
-    """Return the values with the constant species of the recipe put back exactly."""
-    constant = recipe.get("constant_species")
-    if not constant:
-        return values
-    values = values.copy()
-    by_species = np.moveaxis(values, dims.index("species"), 0)  # a view
-    for index, value in constant.items():
-        part = by_species[int(index)]
-        part[~np.isnan(part)] = value
-    return values
-
-
 def _series(
     variable: xr.DataArray,
     method: str,
     error: float,
-    constant: Mapping[str, float],
 ) -> xr.DataArray | None:
     """Encode the variable in time, as bytes with the recipe in its attributes."""
     if "t" not in variable.dims or variable.sizes["t"] < 3:
@@ -451,7 +429,6 @@ def _series(
         "dtype": variable.dtype.str,
         "missing": bool(missing.any()),
         "bytes": [len(part) for part in parts],
-        "constant_species": dict(constant),
         **how,
     }
     return xr.DataArray(
@@ -463,11 +440,6 @@ def _series(
 
 def _from_series(variable: xr.DataArray, recipe: Mapping[str, Any]) -> xr.DataArray:
     """Decode a variable that :func:`_series` encoded."""
-    if recipe["version"] > _VERSION:
-        raise ValueError(
-            f"{variable.name}: compression version {recipe['version']} is newer than this "
-            "plasma-data; update it"
-        )
     ends = np.cumsum(recipe["bytes"])
     parts = np.split(variable.values.astype(np.uint8), ends[:-1])
     times, series = recipe["shape"][0], math.prod(recipe["shape"][1:])
@@ -478,7 +450,6 @@ def _from_series(variable: xr.DataArray, recipe: Mapping[str, Any]) -> xr.DataAr
         changes[np.cumsum(_unpack(parts[-1]))] = 1
         values[(np.cumsum(changes) % 2 == 1).reshape(series, times).T] = np.nan
     values = values.astype(np.dtype(recipe["dtype"])).reshape(recipe["shape"])
-    values = _restored(values, tuple(recipe["dims"]), recipe)
     return xr.DataArray(values, dims=recipe["dims"], attrs=variable.attrs).transpose(
         *recipe["original_dims"]
     )
@@ -517,50 +488,62 @@ def _sz3(variable: xr.DataArray, error: float) -> tuple[int, dict[str, Any]] | N
 
 
 def _compressed(
-    variable: xr.DataArray, tolerance: Tolerance
+    part: xr.DataArray, tolerance: Tolerance | None
 ) -> tuple[xr.DataArray, dict[str, Any]]:
-    """Return the variable as it goes to the file, and its netCDF encoding."""
-    values = variable.values
-    exact = dict(_EXACT) if values.ndim else {}
-    error = (
-        0.0
-        if not (values.ndim and values.size) or np.isinf(values).any()
-        else tolerance.error(variable)
-    )
-    if not 0.0 < error < math.inf or np.isnan(values).all():
-        return variable, exact
+    """Return one species as it goes to the file, with its recipe, and its encoding."""
+    values = part.values
+    recipe = {"version": _VERSION, "method": "exact", "error": 0.0}
+    encoding = dict(_EXACT) if values.ndim else {}
+    best = part.assign_attrs({ATTRIBUTE: json.dumps(recipe)}), encoding
+    if tolerance is None or not (values.ndim and values.size):
+        return best
+    smallest, largest = value_range(part)
+    error = tolerance.error(smallest, largest)
+    if not (
+        error > 0.0 and smallest < largest and np.isfinite([smallest, largest]).all()
+    ):
+        return best  # constant, no values, or an infinity
+    size = values.nbytes
     methods = METHODS if tolerance.method == "auto" else (tolerance.method,)
-    constant = _constant_species(variable)
-    smallest, best = values.nbytes, (variable, exact)
     for method in methods:
         if method == "sz3":
-            result = _sz3(variable, error)
-            if result is not None and result[0] < smallest:
-                recipe = {
-                    "version": _VERSION,
-                    "method": "sz3",
-                    "error": error,
-                    "constant_species": constant,
-                }
-                smallest = result[0]
-                best = (
-                    variable.assign_attrs({ATTRIBUTE: json.dumps(recipe)}),
-                    result[1],
-                )
+            result = _sz3(part, error)
+            if result is not None and result[0] < size:
+                size = result[0]
+                recipe = {"version": _VERSION, "method": "sz3", "error": error}
+                best = part.assign_attrs({ATTRIBUTE: json.dumps(recipe)}), result[1]
             continue
-        encoded = _series(variable, method, error, constant)
-        if encoded is None or encoded.size >= smallest:
+        encoded = _series(part, method, error)
+        if encoded is None or encoded.size >= size:
             continue
         decoded = _from_series(encoded, json.loads(encoded.attrs[ATTRIBUTE]))
         if _close(decoded.values, values, error):
-            smallest, best = encoded.size, (encoded, {})
+            size, best = encoded.size, (encoded, {})
     return best
 
 
+def _per_species(variable: xr.DataArray, error: _Error) -> list[Tolerance | None]:
+    """Return the tolerance of each part of a variable; None for an exact one."""
+
+    def tolerance(value: float | Tolerance) -> Tolerance:
+        return value if isinstance(value, Tolerance) else Tolerance(relative=value)
+
+    count = len(split_species(variable))
+    if not isinstance(error, Mapping):
+        return [tolerance(error)] * count
+    if "species" not in variable.dims:
+        raise ValueError(f"{variable.name} has no species, but an error for each")
+    labels = variable["species"].values.tolist()  # the index without a coordinate
+    unknown = [label for label in error if label not in labels]
+    if unknown:
+        raise ValueError(f"{variable.name}: no species {unknown} in {labels}")
+    return [tolerance(error[x]) if x in error else None for x in labels]
+
+
 def chosen_tolerances(
-    ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, float | Tolerance]
-) -> dict[str, Tolerance]:
-    """Return the tolerance of each variable to compress, as :func:`compress` reads them.
+    ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, _Error]
+) -> dict[str, list[Tolerance | None]]:
+    """Return the tolerances of the variables to compress, as :func:`compress` reads them.
 
     Parameters
     ----------
@@ -571,9 +554,11 @@ def chosen_tolerances(
 
     Returns
     -------
-    dict of str to Tolerance
-        The variables to compress; a wrong name or type raises a ``ValueError``.
+    dict of str to list
+        For each variable to compress a tolerance per part (:func:`split_species`), None for
+        one that is kept exactly. A wrong name or type raises a ``ValueError``.
     """
+    chosen: dict[str, _Error]
     if isinstance(tolerances, Mapping):
         chosen = dict(tolerances)
         unknown = sorted(set(chosen) - {str(name) for name in ds.data_vars})
@@ -588,16 +573,59 @@ def chosen_tolerances(
             for name, variable in ds.data_vars.items()
             if variable.dtype.kind == "f" and "t" in variable.dims and variable.ndim > 1
         }
-    return {
-        str(name): tolerance
-        if isinstance(tolerance, Tolerance)
-        else Tolerance(relative=float(tolerance))
-        for name, tolerance in chosen.items()
-    }
+    return {name: _per_species(ds[name], error) for name, error in chosen.items()}
+
+
+def _recipe(variable: xr.DataArray) -> dict[str, Any] | None:
+    """How a variable of a file is compressed, or None."""
+    text = variable.attrs.get(ATTRIBUTE)
+    return None if text is None else json.loads(text)
+
+
+def _method(variable: xr.DataArray) -> str:
+    """Return the method of a stored variable, ``"exact"`` for one without a recipe."""
+    recipe = _recipe(variable)
+    return "exact" if recipe is None else recipe["method"]
+
+
+def compress_parts(
+    ds: xr.Dataset, chosen: Mapping[str, list[Tolerance | None]]
+) -> tuple[xr.Dataset, dict[str, dict[str, Any]]]:
+    """Compress with the tolerances of :func:`chosen_tolerances`; see :func:`compress`."""
+    stored: dict[str, xr.DataArray] = {}
+    encoding: dict[str, dict[str, Any]] = {}
+    for name in map(str, ds.data_vars):
+        variable = ds[name]
+        species = "species" in variable.dims
+        names = [name]
+        if name in chosen and species:
+            names = [f"{name}_species_{i}" for i in range(variable.sizes["species"])]
+        parts = [
+            _compressed(part.rename(key), tolerance)
+            for part, key, tolerance in zip(
+                split_species(variable), names, chosen.get(name, []), strict=False
+            )
+        ]
+        if all(_method(part) == "exact" for part, _ in parts):
+            stored[name] = variable
+            if variable.ndim and variable.dtype.kind in "fiu":
+                encoding[name] = dict(_EXACT)
+            continue
+        for index, (key, (part, how)) in enumerate(zip(names, parts, strict=True)):
+            if species:
+                if key in ds.variables:
+                    raise ValueError(
+                        f"{key} is the name of a species of {name}: rename it"
+                    )
+                recipe = json.loads(part.attrs[ATTRIBUTE])
+                recipe["species_of"] = [name, index, variable.dims.index("species")]
+                part = part.assign_attrs({ATTRIBUTE: json.dumps(recipe)})
+            stored[key], encoding[key] = part, how
+    return xr.Dataset(stored, coords=ds.coords, attrs=ds.attrs), encoding
 
 
 def compress(
-    ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, float | Tolerance]
+    ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, _Error]
 ) -> tuple[xr.Dataset, dict[str, dict[str, Any]]]:
     """Return the dataset to store and its netCDF encoding.
 
@@ -608,7 +636,8 @@ def compress(
     tolerances : float, Tolerance or mapping
         The largest error: a number is a share of the range (:class:`Tolerance`). One
         value for every floating-point variable over ``t`` and at least one other dim, or
-        a mapping from the names of the variables; the others are stored without loss.
+        a mapping from the names of the variables; the others are stored without loss. In
+        the mapping, a variable can have a mapping from its species to their errors.
 
     Returns
     -------
@@ -616,26 +645,18 @@ def compress(
         The dataset with the compressed variables, and the ``encoding`` for
         ``Dataset.to_netcdf(engine="h5netcdf")``.
     """
-    chosen = chosen_tolerances(ds, tolerances)
-    out, encoding = ds.copy(), {}
-    for name in map(str, ds.data_vars):
-        if name in chosen:
-            out[name], encoding[name] = _compressed(ds[name], chosen[name])
-        elif ds[name].ndim and ds[name].dtype.kind in "fiu":
-            encoding[name] = dict(_EXACT)
-    return out, encoding
+    return compress_parts(ds, chosen_tolerances(ds, tolerances))
 
 
-def _recipe(variable: xr.DataArray) -> dict[str, Any] | None:
-    """How a variable of a file is compressed, or None."""
-    text = variable.attrs.get(ATTRIBUTE)
-    return None if text is None else json.loads(text)
-
-
-def methods_of(ds: xr.Dataset) -> dict[str, str]:
-    """Return the method of each compressed variable of a dataset from :func:`compress`."""
-    recipes = {str(name): _recipe(ds[name]) for name in ds.data_vars}
-    return {name: recipe["method"] for name, recipe in recipes.items() if recipe}
+def methods_of(ds: xr.Dataset) -> dict[tuple[str, int], str]:
+    """Return the methods of a dataset from :func:`compress`, by variable and part."""
+    methods = {}
+    for key in map(str, ds.data_vars):
+        recipe = _recipe(ds[key])
+        if recipe and recipe["method"] != "exact":
+            name, index, _ = recipe.get("species_of", (key, 0, None))
+            methods[name, index] = recipe["method"]
+    return methods
 
 
 def needs_filter(ds: xr.Dataset) -> bool:
@@ -644,41 +665,69 @@ def needs_filter(ds: xr.Dataset) -> bool:
     return any(recipe and recipe["method"] == "sz3" for recipe in recipes)
 
 
-def _error_before(variable: xr.DataArray) -> float:
-    """Return the error of an earlier compression; 0 for attributes that are not ours."""
+def _error_before(variable: xr.DataArray, count: int) -> np.ndarray:
+    """Return the errors of an earlier compression; 0 for attributes that are not ours."""
     method = variable.attrs.get("compression_method")
-    error = variable.attrs.get("compression_error")
+    error = np.asarray(variable.attrs.get("compression_error"))
     ours = isinstance(method, str) and all(m in METHODS for m in method.split(", "))
-    return float(error) if ours and isinstance(error, (float, np.floating)) else 0.0
+    if not ours or error.dtype.kind != "f" or error.size not in (1, count):
+        return np.zeros(count)
+    return np.broadcast_to(error.reshape(-1), count)
+
+
+def _decoded(parts: list[xr.DataArray], recipes: list[dict[str, Any]]) -> xr.Variable:
+    """Return a variable from its species, or from itself, with what was lost."""
+    decoded = [
+        part if recipe["method"] in ("sz3", "exact") else _from_series(part, recipe)
+        for part, recipe in zip(parts, recipes, strict=True)
+    ]
+    errors = _error_before(parts[0], len(parts)) + [r["error"] for r in recipes]
+    if "species_of" in recipes[0]:
+        axis = recipes[0]["species_of"][2]
+        dims = list(decoded[0].dims)
+        dims.insert(axis, "species")
+        values = np.stack([part.values for part in decoded], axis=axis)
+        variable, error = xr.Variable(dims, values), errors
+    else:
+        variable, error = decoded[0].variable.copy(deep=False), float(errors[0])
+    attrs = {k: v for k, v in parts[0].attrs.items() if k != ATTRIBUTE}
+    used = {recipe["method"] for recipe in recipes}
+    attrs["compression_method"] = ", ".join(m for m in METHODS if m in used)
+    attrs["compression_error"] = error
+    variable.attrs, variable.encoding = attrs, {}
+    return variable
 
 
 def decompress(ds: xr.Dataset) -> xr.Dataset:
     """Return a dataset read from a file with its compressed variables decoded.
 
     Their attributes ``compression_method`` and ``compression_error`` (the largest error,
-    in the units of the variable) say what was lost; the error adds to that of an earlier
-    compression, and attributes of these names that a user set are replaced. A dataset
-    without compressed variables comes back as it is.
+    in the units of the variable; with a ``species`` dim an array, 0 for a species stored
+    exactly) say what was lost; the error adds to that of an earlier compression, and
+    attributes of these names that a user set are replaced. A dataset without compressed
+    variables comes back as it is.
     """
-    decoded: dict[Any, Any] = {}
-    for name, variable in ds.data_vars.items():
-        recipe = _recipe(variable)
+    parts: dict[str, list[tuple[int, xr.DataArray, dict[str, Any]]]] = {}
+    variables: dict[str, Any] = {}
+    for key in map(str, ds.data_vars):
+        recipe = _recipe(ds[key])
         if recipe is None:
+            variables[key] = ds[key].variable
             continue
-        data: Any = variable.variable  # not read before it is used
-        if recipe["method"] != "sz3":
-            variable = _from_series(variable, recipe)
-            data = variable.variable
-        elif recipe["constant_species"]:
-            values = _restored(variable.values, variable.dims, recipe)
-            data = variable.variable.copy(data=values)
-        attrs = {k: v for k, v in variable.attrs.items() if k != ATTRIBUTE}
-        attrs["compression_method"] = recipe["method"]
-        attrs["compression_error"] = _error_before(variable) + recipe["error"]
-        decoded[name] = data.copy(deep=False)
-        decoded[name].attrs = attrs
-        decoded[name].encoding = {}
-    return ds.assign(decoded) if decoded else ds
+        if recipe["version"] != _VERSION:
+            raise ValueError(
+                f"{key}: compressed with version {recipe['version']} of the encoding, this "
+                f"plasma-data reads version {_VERSION}"
+            )
+        name, index, _ = recipe.get("species_of", (key, 0, None))
+        variables[name] = None  # in the place of its first species
+        parts.setdefault(name, []).append((index, ds[key], recipe))
+    if not parts:
+        return ds
+    for name, found in parts.items():
+        found.sort(key=lambda part: part[0])
+        variables[name] = _decoded([p[1] for p in found], [p[2] for p in found])
+    return xr.Dataset(variables, coords=ds.coords, attrs=ds.attrs)
 
 
 def block_name(index: int) -> str:
@@ -756,7 +805,8 @@ def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
         if lossy:
             methods = {m for a in lossy for m in a["compression_method"].split(", ")}
             attrs["compression_method"] = ", ".join(m for m in METHODS if m in methods)
-            attrs["compression_error"] = max(a["compression_error"] for a in lossy)
+            errors = np.max([a["compression_error"] for a in lossy], axis=0)
+            attrs["compression_error"] = errors if errors.ndim else float(errors)
         values = np.concatenate(
             [part.values for part in parts], axis=parts[0].dims.index("t")
         )
@@ -777,8 +827,8 @@ def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
     Returns
     -------
     xarray.Dataset
-        The dataset. The variables stored exactly or with SZ3 are read when they are used,
-        the others, and a file written in blocks (:mod:`plasma_data.stream`), at once.
+        The dataset. The variables stored exactly, and those without species stored with
+        SZ3, are read when they are used, the others, and a file written in blocks (:mod:`plasma_data.stream`), at once.
     """
     opened = xr.open_dataset(path, **kwargs)
     try:

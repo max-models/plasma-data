@@ -605,7 +605,7 @@ def write(
     ds: xr.Dataset,
     path: str | Path,
     *,
-    compress: float | Tolerance | Mapping[str, float | Tolerance] | None = None,
+    compress: float | Tolerance | Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> Path:
     """Check ``ds`` and write it to the netCDF file ``path``.
@@ -617,8 +617,8 @@ def write(
     path : str or Path
         The file to write.
     compress : float, Tolerance or mapping, optional
-        The largest error of the variables over ``t``, as a share of their range, or a
-        mapping from variable names to errors (:mod:`plasma_data.compression`). By default
+        The largest error of the variables over ``t``, as a share of their range (of each
+        species' own), or a mapping from variable names to errors (:mod:`plasma_data.compression`). By default
         everything is stored exactly.
     **kwargs
         Passed to ``xarray.Dataset.to_netcdf`` (``engine``, ``encoding``, ...).

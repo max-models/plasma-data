@@ -96,12 +96,13 @@ def test_five_blocks_read_back_as_one_file(tmp_path: Path) -> None:
     for name in COMPRESS:
         np.testing.assert_array_equal(np.isnan(live[name]), np.isnan(ds[name]))
         allowed = live[name].attrs["compression_error"]
-        assert 0.0 < float(abs(live[name] - ds[name]).max()) <= allowed
+        found = abs(live[name] - ds[name]).max(set(ds[name].dims) - {"species"})
+        assert (found > 0.0).all() and (found <= allowed).all()
     # a relative error is one of the range up to the block: at most that of the whole
     assert (
         live.flux_x.attrs["compression_error"]
         <= once.flux_x.attrs["compression_error"] * 1.0000001
-    )
+    ).all()
 
 
 def test_the_error_of_a_quiet_start_follows_the_range_so_far(tmp_path: Path) -> None:
@@ -148,21 +149,21 @@ def test_nothing_to_compress_at_first(tmp_path: Path) -> None:
     assert (back.potential[:10] == 0.0).all() and back.sample_x[:20].isnull().all()
     for name in ds.data_vars:
         np.testing.assert_array_equal(np.isnan(back[name]), np.isnan(ds[name]))
-        assert 0 < float(abs(back[name] - ds[name]).max())
-        assert float(abs(back[name] - ds[name]).max()) <= back[name].compression_error
+        found = abs(back[name] - ds[name]).max(set(ds[name].dims) - {"species"})
+        assert (found > 0.0).all() and (found <= back[name].compression_error).all()
 
 
 def test_the_method_of_a_block_is_kept_and_tried_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tried = []
-    compress = compression.compress
+    compress = compression.compress_parts
 
-    def recorded(ds: xr.Dataset, tolerances: dict[str, Tolerance]) -> tuple:
-        tried.append({name: t.method for name, t in tolerances.items()})
+    def recorded(ds: xr.Dataset, tolerances: dict[str, list[Tolerance]]) -> tuple:
+        tried.append({name: t[0].method for name, t in tolerances.items()})
         return compress(ds, tolerances)
 
-    monkeypatch.setattr(compression, "compress", recorded)
+    monkeypatch.setattr(compression, "compress_parts", recorded)
     monkeypatch.setattr(stream, "_TRY_EVERY", 3)
     ds = run_output(40)[["potential", "sample_x"]].isel(sample=slice(0, 3))
     errors = {"potential": Tolerance(absolute=1e-3, method="sz3"), "sample_x": 1e-3}
@@ -186,7 +187,7 @@ def test_a_method_that_fails_is_not_kept(tmp_path: Path) -> None:
     with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
         for k in range(0, 30, 10):
             writer.append(ds.isel(t=slice(k, k + 10)))
-            assert ("potential" in writer._methods) == (k == 0)
+            assert (("potential", 0) in writer._methods) == (k == 0)
     np.testing.assert_array_equal(read(writer.path).potential[10:], values[10:])
 
 
@@ -343,9 +344,9 @@ def test_a_block_can_have_another_method(tmp_path: Path) -> None:
     ds = run_output(30)[["potential"]]
     writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=10)
     for k, method in enumerate(METHODS):
-        writer._tolerances = {"potential": Tolerance(absolute=1e-2, method=method)}
+        writer._tolerances = {"potential": [Tolerance(absolute=1e-2, method=method)]}
         writer.append(ds.isel(t=slice(10 * k, 10 * k + 9)))
-        writer._tolerances = {"potential": Tolerance(absolute=1e-2, method=method)}
+        writer._tolerances = {"potential": [Tolerance(absolute=1e-2, method=method)]}
         writer.append(ds.isel(t=[10 * k + 9]))
     back = read(writer.path)
     assert back.potential.attrs["compression_method"] == ", ".join(METHODS)
@@ -446,3 +447,44 @@ def test_a_missing_extra_is_an_error_before_the_run(
     monkeypatch.setitem(sys.modules, "hdf5plugin", None)
     with pytest.raises(ImportError, match=r"plasma-data\[compression\]"):
         OutputWriter(tmp_path / "a.nc", compress=1e-2)
+
+
+def test_each_species_keeps_its_own_method(tmp_path: Path) -> None:
+    t = np.arange(60)[:, None]
+    fast = np.cos(1.3 * t + np.arange(50))
+    slow = 1e-5 * np.where(t < 30, 1.0, 2.0) * np.abs(t - 15.0) * np.ones(50)
+    ds = run_output(60)[["t", "species"]]
+    orbits = np.stack([fast, slow], axis=1)
+    ds["sample_x"] = (("t", "species", "sample"), orbits, {"units": "m"})
+    with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=20) as writer:
+        for k in range(0, 60, 20):
+            writer.append(ds.isel(t=slice(k, k + 20)))
+            assert writer._methods["sample_x", 0] != writer._methods["sample_x", 1]
+    back = open_dataset(writer.path).sample_x
+    span = ds.sample_x.max(["t", "sample"]) - ds.sample_x.min(["t", "sample"])
+    assert (abs(back - ds.sample_x).max(["t", "sample"]) <= 1e-3 * span).all()
+
+
+def test_an_infinity_spoils_only_its_block_and_species(tmp_path: Path) -> None:
+    ds = run_output(30)[["flux_x"]]
+    ds.flux_x.values[12, 1, 0, 0] = np.inf
+    errors = {"flux_x": Tolerance(absolute=1e12)}
+    with OutputWriter(tmp_path / "a.nc", compress=errors, records=10) as writer:
+        for k, ions in ((0, True), (10, False), (20, True)):
+            writer.append(ds.isel(t=slice(k, k + 10)))
+            assert ("flux_x", 0) in writer._methods
+            assert (("flux_x", 1) in writer._methods) == ions
+    back = read(writer.path).flux_x
+    np.testing.assert_array_equal(back[10:20, 1], ds.flux_x[10:20, 1])
+
+
+def test_an_error_for_one_species(tmp_path: Path) -> None:
+    ds = run_output(20)
+    errors = {"flux_x": {"electrons": 1e-3}}
+    with OutputWriter(tmp_path / "a.nc", compress=errors, records=10) as writer:
+        writer.append(ds)
+    back = read(writer.path).flux_x
+    np.testing.assert_array_equal(back[:, 1], ds.flux_x[:, 1])
+    assert (
+        back.attrs["compression_error"][0] > 0.0 == back.attrs["compression_error"][1]
+    )

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -62,9 +61,8 @@ class OutputWriter:
         The file; one that exists is replaced at the first :meth:`append`.
     compress : float, Tolerance or mapping, optional
         The largest error, as in :func:`plasma_data.write`. A relative one is a share of the
-        range of the variable up to the block: for no species more than that share of its own
-        range over the whole run. (:func:`plasma_data.write` takes the smallest range of the
-        species for all, also that of one that only appears later.) By default the blocks are stored exactly.
+        range up to the block, so never more than that share of the range over the whole
+        run. By default the blocks are stored exactly.
     records : int
         The times per block. More of them compress better and need more memory.
     max_bytes : int
@@ -75,7 +73,7 @@ class OutputWriter:
         self,
         path: str | Path,
         *,
-        compress: float | Tolerance | Mapping[str, float | Tolerance] | None = None,
+        compress: float | Tolerance | Mapping[str, Any] | None = None,
         records: int = 256,
         max_bytes: int = 2**28,
     ) -> None:
@@ -97,9 +95,10 @@ class OutputWriter:
         self._static: xr.Dataset | None = None
         self._layout: dict[str, tuple[Any, ...]] = {}
         self._attrs: dict[str, Any] = {}
-        self._tolerances: dict[str, Tolerance] = {}
-        self._ranges: dict[str, np.ndarray] = {}
-        self._methods: dict[str, str] = {}
+        #: per variable a tolerance for each species; the ranges and methods of each of these
+        self._tolerances: dict[str, list[Tolerance | None]] = {}
+        self._ranges: dict[tuple[str, int], tuple[float, float]] = {}
+        self._methods: dict[tuple[str, int], str] = {}
 
     @property
     def pending(self) -> int:
@@ -151,7 +150,9 @@ class OutputWriter:
             if others:
                 raise FormatError(f"{others} over 't' are not numbers")
             if self.compress is not None:
-                self._tolerances = compression.chosen_tolerances(new, self.compress)
+                self._tolerances = compression.chosen_tolerances(
+                    ds.drop_vars([n for n in ds.data_vars if n in fixed]), self.compress
+                )
         else:
             changed = {
                 name
@@ -181,23 +182,42 @@ class OutputWriter:
         if self.pending >= self.records or size >= self.max_bytes:
             self.flush()
 
-    def _block_tolerances(self, block: xr.Dataset) -> dict[str, Tolerance]:
-        """Return the absolute error of each variable, from its range up to this block."""
-        tolerances = {}
-        for name, tolerance in self._tolerances.items():
-            if tolerance.absolute is not None:
-                tolerances[name] = tolerance
-                continue
-            ranges = compression.ranges(block[name])
-            before = self._ranges.get(name)
-            if before is not None:
-                ranges[:, 0] = np.fmin(ranges[:, 0], before[:, 0])
-                ranges[:, 1] = np.fmax(ranges[:, 1], before[:, 1])
-            self._ranges[name] = ranges
-            error = tolerance.error_of(ranges)
-            if 0.0 < error < math.inf:  # otherwise the block is stored exactly
-                tolerances[name] = Tolerance(absolute=error, method=tolerance.method)
-        return tolerances
+    def _block_tolerance(
+        self,
+        key: tuple[str, int],
+        part: xr.DataArray,
+        tolerance: Tolerance,
+        again: bool,
+    ) -> Tolerance | None:
+        """Return the absolute error of one part; None to keep it exactly in this block."""
+        smallest, largest = compression.value_range(part)
+        before = self._ranges.get(key, (math.nan, math.nan))
+        self._ranges[key] = (
+            float(np.fmin(smallest, before[0])),
+            float(np.fmax(largest, before[1])),
+        )
+        error = tolerance.error(*self._ranges[key])
+        if not 0.0 < error < math.inf:
+            return None
+        method = tolerance.method
+        if method == "auto" and not again:
+            method = self._methods.get(key, method)
+        return Tolerance(absolute=error, method=method)
+
+    def _block_tolerances(self, block: xr.Dataset) -> dict[str, list[Tolerance | None]]:
+        """Return the absolute errors of the parts, from their ranges up to this block."""
+        again = self.blocks % _TRY_EVERY == 0
+        return {
+            name: [
+                None
+                if tolerance is None
+                else self._block_tolerance((name, index), part, tolerance, again)
+                for index, (part, tolerance) in enumerate(
+                    zip(compression.split_species(block[name]), tolerances, strict=True)
+                )
+            ]
+            for name, tolerances in self._tolerances.items()
+        }
 
     @sp.profile("plasma_data.OutputWriter.flush", tags=PROFILE_TAGS)
     def flush(self) -> None:
@@ -220,16 +240,8 @@ class OutputWriter:
                 for name, first in self._buffer[0].variables.items()
             }
         ).set_coords(list(self._buffer[0].coords))
-        tolerances = self._block_tolerances(block)
-        if self.blocks % _TRY_EVERY:
-            tolerances = {
-                key: replace(tolerance, method=self._methods[key])
-                if tolerance.method == "auto" and key in self._methods
-                else tolerance
-                for key, tolerance in tolerances.items()
-            }
-        out, encoding = compression.compress(block, tolerances)
-        # a variable that this block stored exactly tries all methods in the next
+        out, encoding = compression.compress_parts(block, self._block_tolerances(block))
+        # a part that this block stored exactly tries all methods in the next
         self._methods = compression.methods_of(out)
         name = block_name(self.blocks)
         with h5py.File(self.path, "a") as file:
