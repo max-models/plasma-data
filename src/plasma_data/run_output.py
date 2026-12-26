@@ -241,7 +241,7 @@ class RunOutput(ABC):
         self,
         path: str | Path,
         *,
-        compress: float | Tolerance | Mapping[str, float | Tolerance] | None = None,
+        compress: float | Tolerance | Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> Path:
         """Write :meth:`dataset` to the netCDF file ``path`` in the shared format.

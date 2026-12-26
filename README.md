@@ -25,7 +25,8 @@ datasets with fixed names, dims and units:
   extra): fields, moments and marker trajectories stored with a largest
   error at every value
   (`plasma_data.write(ds, "run.nc", compress=1e-3)`), decoded by
-  `plasma_data.read`;
+  `plasma_data.read`, also written in blocks while a run goes
+  (`plasma_data.OutputWriter`);
 - **mapped grids** (`plasma_data.mapped_grid`, and `plasma_data.struphy`
   for Struphy): fields and markers on structured mapped grids in flux
   coordinates or Struphy’s logical unit cube (`eta1`, `eta2`, `eta3`),

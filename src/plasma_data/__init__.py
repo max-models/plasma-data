@@ -4,6 +4,8 @@
   moments, marker samples, provenance), its validator and netCDF files;
 - :mod:`plasma_data.compression`: fields, moments and marker trajectories stored with a
   largest error (``write(ds, path, compress=1e-3)``, :class:`~plasma_data.compression.Tolerance`);
+- :mod:`plasma_data.stream`: :class:`~plasma_data.stream.OutputWriter`, output compressed and
+  appended in blocks while a run goes;
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
@@ -92,6 +94,7 @@ from plasma_data.output import (
 )
 from plasma_data.polarfeec import from_polarfeec, is_polarfeec
 from plasma_data.run_output import RunOutput
+from plasma_data.stream import OutputWriter
 from plasma_data.struphy import from_struphy, is_struphy, to_struphy
 
 __all__ = [
@@ -106,6 +109,7 @@ __all__ = [
     "GVEC_DIMS",
     "PROVENANCE",
     "FieldMap",
+    "OutputWriter",
     "FormatError",
     "GempicxOutput",
     "GempicxUnits",

@@ -9,10 +9,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `plasma_data.compression`: fields, moments and marker trajectories stored with a largest error
   at every value, with `plasma_data.write(ds, path, compress=1e-3)` (a share of each variable's
-  range), a mapping from variable names, or a `Tolerance` (relative or absolute, and the method);
-  also in `RunOutput.to_netcdf`. SZ3, knots in time or a prediction in time, whichever is the
-  smallest; `plasma_data.read` decodes them and records the method and error in the attributes
-  `compression_method` and `compression_error`, `catalog.open` too. Needs the `compression` extra.
+  range, with species of each one's own), a mapping from variable names or from the species of a
+  variable, or a `Tolerance` (relative or absolute, and the method); also in
+  `RunOutput.to_netcdf`. SZ3, knots in time or a prediction in time, whichever is the smallest;
+  `plasma_data.read` decodes them and records the method and error in the attributes
+  `compression_method`, `compression_error` (one per species) and `compression_species`,
+  `catalog.open` too. Needs the `compression` extra.
+- `plasma_data.OutputWriter`: output written while a run goes. Records are buffered, compressed
+  and appended in blocks (`records=256`), so the memory is that of one block and a run that is
+  killed keeps every complete block; `plasma_data.read` joins them.
+- Compressed files: faster to write (the prediction is fitted to 50 000 values and the variables
+  stored exactly use zlib level 1), a few per cent larger.
 
 ## [0.2.0] - 2026-12-22
 
