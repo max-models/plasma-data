@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -499,7 +500,7 @@ def test_many_species_keep_their_order(tmp_path: Path) -> None:
     with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
         writer.append(ds)
     back = read(writer.path).sample_x
-    assert back.attrs["compression_species"] == names
+    assert json.loads(back.attrs["compression_species"]) == names
     errors = back.attrs["compression_error"]
     assert (np.diff(errors) > 0.0).all()
     assert (abs(back - ds.sample_x).max(["t", "sample"]) <= errors).all()
