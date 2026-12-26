@@ -13,6 +13,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   also in `RunOutput.to_netcdf`. SZ3, knots in time or a prediction in time, whichever is the
   smallest; `plasma_data.read` decodes them and records the method and error in the attributes
   `compression_method` and `compression_error`, `catalog.open` too. Needs the `compression` extra.
+- `plasma_data.OutputWriter`: output written while a run goes. Records are buffered, compressed
+  and appended in blocks (`records=256`), so the memory is that of one block and a run that is
+  killed keeps every complete block; `plasma_data.read` joins them.
 
 ## [0.2.0] - 2026-12-22
 

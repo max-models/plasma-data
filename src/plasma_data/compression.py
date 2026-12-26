@@ -62,6 +62,8 @@ METHODS = ("sz3", "knots", "prediction")
 #: The attribute of a compressed variable in a file: how to decode it, as JSON.
 ATTRIBUTE = "plasma_data_compression"
 _VERSION = 1
+#: The root attribute of a file written in blocks: the number of complete ones.
+BLOCKS = "plasma_data_blocks"
 
 #: The orders of the recurrences tried by the prediction, and the fixed point of their
 #: coefficients (integers, so that every machine decodes the same numbers).
@@ -69,6 +71,8 @@ _ORDERS = (4, 8)
 _FIXED_BITS = 20
 #: The largest quantised value: products with a coefficient or a number of steps fit int64.
 _LARGEST = 2**36
+#: How the other variables are stored: higher levels take longer for a few per cent.
+_EXACT = {"zlib": True, "shuffle": True, "complevel": 1}
 #: The spacing of the knots' values, in units of the error.
 _KNOT_STEPS = (0.5, 1.0)
 #: The largest HDF5 chunk [bytes of the array]: the frames that SZ3 compresses together.
@@ -78,7 +82,31 @@ _CHUNK_BYTES = 2**26
 _SZ3_DIMS = 4
 _SZ3_ARRAY_DIMS = 5
 #: Values sampled for the fit of the recurrence.
-_FIT_SAMPLES = 200_000
+_FIT_SAMPLES = 50_000
+
+
+def ranges(variable: xr.DataArray) -> np.ndarray:
+    """Return the smallest and largest value of a variable, per species.
+
+    Parameters
+    ----------
+    variable : xarray.DataArray
+        The variable, with a ``species`` dim or without.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(species, 2)``, or ``(1, 2)`` without the dim; NaN for no values.
+    """
+    axis = variable.dims.index("species") if "species" in variable.dims else None
+    values = np.asarray(variable.values, dtype=float)
+    parts = [values] if axis is None else list(np.moveaxis(values, axis, 0))
+    limits = np.full((len(parts), 2), np.nan)
+    for row, part in zip(limits, parts, strict=True):
+        known = part[~np.isnan(part)]
+        if known.size:
+            row[:] = known.min(), known.max()
+    return limits
 
 
 @dataclass(frozen=True)
@@ -116,17 +144,17 @@ class Tolerance:
         """Return the largest error in the variable's units; 0 for a constant one."""
         if self.absolute is not None:
             return float(self.absolute)
+        return self.error_of(ranges(variable))
+
+    def error_of(self, limits: np.ndarray) -> float:
+        """Return the largest error for the :func:`ranges` of a variable."""
+        if self.absolute is not None:
+            return float(self.absolute)
         assert self.relative is not None
-        axis = variable.dims.index("species") if "species" in variable.dims else None
-        values = np.asarray(variable.values, dtype=float)
-        parts = [values] if axis is None else list(np.moveaxis(values, axis, 0))
-        with np.errstate(over="ignore"):  # an infinite range is stored exactly
-            ranges = [
-                float(np.ptp(known))
-                for part in parts
-                if (known := part[~np.isnan(part)]).size
-            ]
-        return self.relative * min((r for r in ranges if r > 0.0), default=0.0)
+        with np.errstate(over="ignore", invalid="ignore"):
+            spans = limits[:, 1] - limits[:, 0]  # an infinite one is stored exactly
+        spans = spans[spans > 0.0]
+        return self.relative * float(spans.min()) if spans.size else 0.0
 
 
 _NEEDED = 'compressed variables need {}: uv pip install "plasma-data[compression]"'
@@ -147,6 +175,12 @@ def load_filters() -> Any:
     except ImportError as error:
         raise ImportError(_NEEDED.format("hdf5plugin and h5netcdf")) from error
     return hdf5plugin
+
+
+def check_installed() -> None:
+    """Raise an ``ImportError`` that names the extra unless it is installed."""
+    _pcodec()
+    load_filters()
 
 
 def _pack(integers: np.ndarray) -> bytes:
@@ -485,7 +519,7 @@ def _compressed(
 ) -> tuple[xr.DataArray, dict[str, Any]]:
     """Return the variable as it goes to the file, and its netCDF encoding."""
     values = variable.values
-    exact = {"zlib": True, "shuffle": True} if values.ndim else {}
+    exact = dict(_EXACT) if values.ndim else {}
     error = (
         0.0
         if not (values.ndim and values.size) or np.isinf(values).any()
@@ -521,6 +555,45 @@ def _compressed(
     return best
 
 
+def chosen_tolerances(
+    ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, float | Tolerance]
+) -> dict[str, Tolerance]:
+    """Return the tolerance of each variable to compress, as :func:`compress` reads them.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        The dataset.
+    tolerances : float, Tolerance or mapping
+        As for :func:`compress`.
+
+    Returns
+    -------
+    dict of str to Tolerance
+        The variables to compress; a wrong name or type raises a ``ValueError``.
+    """
+    if isinstance(tolerances, Mapping):
+        chosen = dict(tolerances)
+        unknown = sorted(set(chosen) - {str(name) for name in ds.data_vars})
+        if unknown:
+            raise ValueError(f"no variables {unknown} to compress")
+        exact = [name for name in chosen if ds[name].dtype.kind != "f"]
+        if exact:
+            raise ValueError(f"{exact} are not floating-point variables")
+    else:
+        chosen = {
+            str(name): tolerances
+            for name, variable in ds.data_vars.items()
+            if variable.dtype.kind == "f" and "t" in variable.dims and variable.ndim > 1
+        }
+    return {
+        str(name): tolerance
+        if isinstance(tolerance, Tolerance)
+        else Tolerance(relative=float(tolerance))
+        for name, tolerance in chosen.items()
+    }
+
+
 def compress(
     ds: xr.Dataset, tolerances: float | Tolerance | Mapping[str, float | Tolerance]
 ) -> tuple[xr.Dataset, dict[str, dict[str, Any]]]:
@@ -541,29 +614,13 @@ def compress(
         The dataset with the compressed variables, and the ``encoding`` for
         ``Dataset.to_netcdf(engine="h5netcdf")``.
     """
-    if isinstance(tolerances, Mapping):
-        chosen = dict(tolerances)
-        unknown = sorted(set(chosen) - {str(name) for name in ds.data_vars})
-        if unknown:
-            raise ValueError(f"no variables {unknown} to compress")
-        exact = [name for name in chosen if ds[name].dtype.kind != "f"]
-        if exact:
-            raise ValueError(f"{exact} are not floating-point variables")
-    else:
-        chosen = {
-            str(name): tolerances
-            for name, variable in ds.data_vars.items()
-            if variable.dtype.kind == "f" and "t" in variable.dims and variable.ndim > 1
-        }
+    chosen = chosen_tolerances(ds, tolerances)
     out, encoding = ds.copy(), {}
     for name in map(str, ds.data_vars):
         if name in chosen:
-            tolerance = chosen[name]
-            if not isinstance(tolerance, Tolerance):
-                tolerance = Tolerance(relative=float(tolerance))
-            out[name], encoding[name] = _compressed(ds[name], tolerance)
+            out[name], encoding[name] = _compressed(ds[name], chosen[name])
         elif ds[name].ndim and ds[name].dtype.kind in "fiu":
-            encoding[name] = {"zlib": True, "shuffle": True}
+            encoding[name] = dict(_EXACT)
     return out, encoding
 
 
@@ -571,6 +628,12 @@ def _recipe(variable: xr.DataArray) -> dict[str, Any] | None:
     """How a variable of a file is compressed, or None."""
     text = variable.attrs.get(ATTRIBUTE)
     return None if text is None else json.loads(text)
+
+
+def methods_of(ds: xr.Dataset) -> dict[str, str]:
+    """Return the method of each compressed variable of a dataset from :func:`compress`."""
+    recipes = {str(name): _recipe(ds[name]) for name in ds.data_vars}
+    return {name: recipe["method"] for name, recipe in recipes.items() if recipe}
 
 
 def needs_filter(ds: xr.Dataset) -> bool:
@@ -583,7 +646,7 @@ def _error_before(variable: xr.DataArray) -> float:
     """Return the error of an earlier compression; 0 for attributes that are not ours."""
     method = variable.attrs.get("compression_method")
     error = variable.attrs.get("compression_error")
-    ours = isinstance(method, str) and method in METHODS
+    ours = isinstance(method, str) and all(m in METHODS for m in method.split(", "))
     return float(error) if ours and isinstance(error, (float, np.floating)) else 0.0
 
 
@@ -616,6 +679,44 @@ def decompress(ds: xr.Dataset) -> xr.Dataset:
     return ds.assign(decoded) if decoded else ds
 
 
+def block_name(index: int) -> str:
+    """Return the name of the group of a block of :class:`plasma_data.OutputWriter`."""
+    return f"block_{index:06d}"
+
+
+def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
+    """Return a file written in blocks as one dataset, in memory."""
+    load_filters()
+    names = [block_name(index) for index in range(count)]
+    groups = xr.open_groups(path, **{**kwargs, "engine": "h5netcdf"})
+    try:
+        root = groups["/"].load()
+        blocks = [decompress(groups[f"/{name}"]).load() for name in names]
+    finally:
+        for group in groups.values():
+            group.close()
+    joined = root.drop_attrs(deep=False).assign_attrs(
+        {key: value for key, value in root.attrs.items() if key != BLOCKS}
+    )
+    for name in blocks[0].variables if blocks else ():
+        parts = [block[name] for block in blocks]
+        attrs = {
+            key: value
+            for key, value in parts[0].attrs.items()
+            if key not in ("compression_method", "compression_error")
+        }
+        lossy = [part.attrs for part in parts if "compression_method" in part.attrs]
+        if lossy:
+            methods = {m for a in lossy for m in a["compression_method"].split(", ")}
+            attrs["compression_method"] = ", ".join(m for m in METHODS if m in methods)
+            attrs["compression_error"] = max(a["compression_error"] for a in lossy)
+        values = np.concatenate(
+            [part.values for part in parts], axis=parts[0].dims.index("t")
+        )
+        joined[name] = (parts[0].dims, values, attrs)
+    return joined
+
+
 def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
     """Open a netCDF file as ``xarray.open_dataset`` does, with its variables decoded.
 
@@ -630,10 +731,14 @@ def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
     -------
     xarray.Dataset
         The dataset. The variables stored exactly or with SZ3 are read when they are used,
-        the others at once.
+        the others, and a file written in blocks (:mod:`plasma_data.stream`), at once.
     """
     opened = xr.open_dataset(path, **kwargs)
     try:
+        if BLOCKS in opened.attrs:
+            count = int(opened.attrs[BLOCKS])
+            opened.close()
+            return _joined(path, count, **kwargs)
         if needs_filter(opened):
             # the filter is known to the HDF5 library of h5py, not to that of netCDF4
             opened.close()

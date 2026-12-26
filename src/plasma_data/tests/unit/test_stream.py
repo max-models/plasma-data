@@ -1,0 +1,309 @@
+"""Output written in blocks while a run goes: the same data, the error, and failures."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+import xarray as xr
+
+import plasma_data
+from plasma_data import (
+    FormatError,
+    OutputWriter,
+    Tolerance,
+    compression,
+    provenance,
+    read,
+    stream,
+    write,
+)
+from plasma_data.compression import BLOCKS, open_dataset
+
+pytest.importorskip("pcodec")
+pytest.importorskip("hdf5plugin")
+
+COMPRESS = {
+    "flux_x": 1e-3,
+    "potential": Tolerance(absolute=1e-2, method="sz3"),
+    "sample_x": Tolerance(absolute=1e-3),
+}
+
+
+def run_output(times: int = 50) -> xr.Dataset:
+    """Two species, a potential that grows from zero, orbits with gaps, a static field."""
+    t, x, y = np.arange(times) * 1e-9, np.linspace(0, 1, 12), np.linspace(0, 1, 9)
+    wave = np.sin(3 * x[:, None] + 2 * y - 1.5e8 * t[:, None, None])
+    grown = wave * np.linspace(0.0, 1.0, times)[:, None, None] ** 2
+    orbits = np.cos(0.3 * np.arange(times)[:, None] + np.arange(10)).reshape(-1, 2, 5)
+    orbits[times // 2 :, 0, 3] = np.nan
+    ids = np.where(np.isnan(orbits), -1, np.arange(5))
+    return xr.Dataset(
+        {
+            "flux_x": (
+                ("t", "species", "x", "y"),
+                np.stack([1e20 * wave, 1e15 * grown], axis=1),
+                {"units": "1/(m^2 s)"},
+            ),
+            "potential": (("t", "x", "y"), 5 * grown, {"units": "V"}),
+            "b_field_z": (("x", "y"), np.full((12, 9), 0.02), {"units": "T"}),
+            "sample_x": (("t", "species", "sample"), orbits, {"units": "m"}),
+            "sample_id": (("t", "species", "sample"), ids, {"units": "1"}),
+        },
+        coords={
+            "t": ("t", t, {"units": "s"}),
+            "species": ("species", ["electrons", "ions"]),
+            "x": ("x", x, {"units": "m"}),
+            "y": ("y", y, {"units": "m"}),
+        },
+        attrs={
+            "Conventions": plasma_data.FORMAT,
+            "frame": "cartesian",
+            "mass": [9.109e-31, 6.6e-26],
+            "charge": [-1.602e-19, 1.602e-19],
+            **provenance("plasma-data", parameters="a: 1"),
+        },
+    )
+
+
+def test_five_blocks_read_back_as_one_file(tmp_path: Path) -> None:
+    ds = run_output(50)
+    with OutputWriter(tmp_path / "live.nc", compress=COMPRESS, records=10) as writer:
+        for k in range(50):
+            writer.append(ds.isel(t=[k]))
+            assert writer.pending == (k + 1) % 10
+    assert (writer.blocks, writer.times) == (5, 50)
+    live = read(writer.path)
+    once = read(write(ds, tmp_path / "once.nc", compress=COMPRESS))
+    assert dict(live.sizes) == dict(once.sizes)
+    assert set(live.variables) == set(once.variables)
+    assert live.attrs == once.attrs
+    for name in ds.variables:
+        assert live[name].dims == once[name].dims == ds[name].dims
+        assert (
+            live[name].attrs["units"] == ds[name].attrs["units"]
+            if name != "species"
+            else True
+        )
+        if name not in COMPRESS:
+            xr.testing.assert_identical(live[name].variable, ds[name].variable)
+    for name in COMPRESS:
+        np.testing.assert_array_equal(np.isnan(live[name]), np.isnan(ds[name]))
+        allowed = live[name].attrs["compression_error"]
+        assert 0.0 < float(abs(live[name] - ds[name]).max()) <= allowed
+    # a relative error is one of the range up to the block: at most that of the whole
+    assert (
+        live.flux_x.attrs["compression_error"]
+        <= once.flux_x.attrs["compression_error"] * 1.0000001
+    )
+
+
+def test_the_error_of_a_quiet_start_follows_the_range_so_far(tmp_path: Path) -> None:
+    t = np.arange(40.0)
+    values = np.where(t[:, None] < 20, 1e-6, 1.0) * np.sin(t[:, None] + np.arange(6))
+    ds = run_output(40)[["potential"]].isel(x=slice(0, 6), y=0, drop=True)
+    ds["potential"] = ds.potential.copy(data=values)
+    with OutputWriter(tmp_path / "a.nc", compress=1e-2, records=20) as writer:
+        for k in range(0, 40, 5):
+            writer.append(ds.isel(t=slice(k, k + 5)))
+    error = abs(read(writer.path).potential - ds.potential)
+    assert float(error[:20].max()) <= 1e-2 * 2e-6
+    assert 2e-8 < float(error[20:].max()) <= 1e-2 * 2.0
+    # a quiet block after a loud one gets the error of the range so far
+    with OutputWriter(tmp_path / "b.nc", compress=1e-2, records=20) as writer:
+        writer.append(ds.isel(t=slice(20, 40)))
+        later = ("t", ds.t[20:].values + 1.0, {"units": "s"})
+        writer.append(ds.isel(t=slice(0, 20)).assign_coords(t=later))
+    back = read(writer.path)
+    assert float(abs(back.potential[20:].values - values[:20]).max()) > 2e-8
+
+
+def test_the_range_so_far_has_both_ends(tmp_path: Path) -> None:
+    ds = run_output(20)[["potential"]]
+    values = np.random.default_rng(1).random(ds.potential.shape)
+    values[:10] -= 1.0  # -1 to 0, then 0 to 1, and the other way round
+    for name, signed in (("a.nc", values), ("b.nc", -values)):
+        ds["potential"] = ds.potential.copy(data=signed)
+        with OutputWriter(tmp_path / name, compress=1e-2, records=10) as writer:
+            writer.append(ds.isel(t=slice(0, 10)))
+            writer.append(ds.isel(t=slice(10, 20)))
+        error = read(writer.path).potential.attrs["compression_error"]
+        assert error == pytest.approx(2e-2, rel=0.01)
+
+
+def test_nothing_to_compress_at_first(tmp_path: Path) -> None:
+    ds = run_output(30)[["potential", "sample_x"]]
+    ds["potential"] = ds.potential.where(ds.t >= ds.t[10], 0.0).assign_attrs(units="V")
+    ds["sample_x"] = ds.sample_x.where(ds.t >= ds.t[20]).assign_attrs(units="m")
+    with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
+        for k in range(0, 30, 10):
+            writer.append(ds.isel(t=slice(k, k + 10)))
+    back = read(writer.path)
+    assert (back.potential[:10] == 0.0).all() and back.sample_x[:20].isnull().all()
+    for name in ds.data_vars:
+        np.testing.assert_array_equal(np.isnan(back[name]), np.isnan(ds[name]))
+        assert 0 < float(abs(back[name] - ds[name]).max())
+        assert float(abs(back[name] - ds[name]).max()) <= back[name].compression_error
+
+
+def test_the_method_of_a_block_is_kept_and_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tried = []
+    compress = compression.compress
+
+    def recorded(ds: xr.Dataset, tolerances: dict[str, Tolerance]) -> tuple:
+        tried.append({name: t.method for name, t in tolerances.items()})
+        return compress(ds, tolerances)
+
+    monkeypatch.setattr(compression, "compress", recorded)
+    monkeypatch.setattr(stream, "_TRY_EVERY", 3)
+    ds = run_output(40)[["potential", "sample_x"]].isel(sample=slice(0, 3))
+    errors = {"potential": Tolerance(absolute=1e-3, method="sz3"), "sample_x": 1e-3}
+    with OutputWriter(tmp_path / "a.nc", compress=errors, records=10) as writer:
+        writer.append(ds.isel(t=slice(0, 10)))
+        for k in range(10, 40, 10):
+            writer.append(ds.isel(t=slice(k, k + 10)))
+    first = read(writer.path).sample_x.attrs["compression_method"].split(", ")
+    assert [t["potential"] for t in tried] == ["sz3"] * 4
+    kept = [t["sample_x"] for t in tried]
+    assert (kept[0], kept[3]) == ("auto", "auto")
+    assert kept[1] == kept[2] and kept[1] in first
+
+
+def test_without_compression_the_blocks_are_exact(tmp_path: Path) -> None:
+    ds = run_output(7)
+    with OutputWriter(tmp_path / "a.nc", records=3) as writer:
+        writer.append(ds.isel(t=slice(0, 5)))
+        writer.append(ds.isel(t=slice(5, 7)))
+    assert writer.blocks == 2
+    xr.testing.assert_identical(
+        read(writer.path), read(write(ds, tmp_path / "b.nc", engine="h5netcdf"))
+    )
+
+
+def test_the_buffer_is_written_when_it_is_large(tmp_path: Path) -> None:
+    ds = run_output(6)
+    one = ds.isel(t=[0]).drop_vars(["b_field_z", "x", "y", "species"]).nbytes
+    writer = OutputWriter(tmp_path / "a.nc", records=100, max_bytes=2 * one)
+    for k in range(5):
+        writer.append(ds.isel(t=[k]))
+    assert (writer.blocks, writer.times, writer.pending) == (2, 4, 1)
+
+
+def test_the_records_are_copied(tmp_path: Path) -> None:
+    ds = run_output(2)
+    expected = ds.potential.values.copy()
+    writer = OutputWriter(tmp_path / "a.nc", records=10)
+    writer.append(ds)
+    ds.potential.values[:] = -1.0  # a run reuses its arrays
+    writer.close()
+    np.testing.assert_array_equal(read(writer.path).potential, expected)
+
+
+def test_records_can_follow_a_close(tmp_path: Path) -> None:
+    ds = run_output(6)
+    writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=100)
+    writer.append(ds.isel(t=slice(0, 4)))
+    writer.close()
+    writer.close()
+    assert read(writer.path).sizes["t"] == 4
+    writer.append(ds.isel(t=slice(4, 6)))
+    writer.close()
+    np.testing.assert_array_equal(read(writer.path).t, ds.t)
+
+
+def test_attributes_that_change_are_those_of_the_last_record(tmp_path: Path) -> None:
+    ds = run_output(2)
+    writer = OutputWriter(tmp_path / "a.nc", records=1)
+    writer.append(ds.isel(t=[0]).assign_attrs(note="first"))
+    writer.append(ds.isel(t=[1]).assign_attrs(note="last"))
+    assert read(writer.path).attrs["note"] == "last"
+
+
+def test_a_killed_run_keeps_its_complete_blocks(tmp_path: Path) -> None:
+    script = f"""
+import os, signal
+from plasma_data import OutputWriter
+from plasma_data.tests.unit.test_stream import run_output
+ds = run_output(50)
+writer = OutputWriter({str(tmp_path / "a.nc")!r}, compress=1e-2, records=10)
+for k in range(37):
+    writer.append(ds.isel(t=[k]))
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    done = subprocess.run([sys.executable, "-c", script], env=env, timeout=100)
+    assert done.returncode == -signal.SIGKILL
+    np.testing.assert_array_equal(read(tmp_path / "a.nc").t, run_output(50).t[:30])
+
+
+def test_an_incomplete_block_is_not_read_and_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ds = run_output(6)
+    writer = OutputWriter(tmp_path / "a.nc", compress=1e-2, records=3)
+    writer.append(ds.isel(t=slice(0, 3)))
+    whole = xr.Dataset.to_netcdf
+
+    def full_disk(self: xr.Dataset, *args: object, **kwargs: object) -> None:
+        whole(
+            self[["potential"]].isel(potential_bytes=slice(0, 9)),
+            *args,
+            **{**kwargs, "encoding": {}},
+        )
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(xr.Dataset, "to_netcdf", full_disk)
+    with pytest.raises(OSError, match="no space"):
+        writer.append(ds.isel(t=slice(3, 6)))
+    monkeypatch.undo()
+    with h5py.File(writer.path) as file:
+        assert "block_000001" in file and file.attrs[BLOCKS] == 1
+    assert read(writer.path).sizes["t"] == 3
+    assert writer.pending == 3
+    writer.flush()
+    assert read(writer.path).sizes["t"] == 6
+
+
+def test_no_block_yet(tmp_path: Path) -> None:
+    writer = OutputWriter(tmp_path / "sub" / "a.nc", records=10)
+    writer.close()
+    assert not writer.path.exists()
+    writer.append(run_output(3))
+    with open_dataset(writer.path) as ds:
+        assert "t" not in ds.dims and "b_field_z" in ds
+        assert BLOCKS not in ds.attrs
+
+
+def test_wrong_records(tmp_path: Path) -> None:
+    ds = run_output(4)
+    with pytest.raises(ValueError, match="at least 1"):
+        OutputWriter(tmp_path / "a.nc", records=0)
+    writer = OutputWriter(tmp_path / "a.nc", compress={"phi": 1e-2})
+    with pytest.raises(ValueError, match="no variables"):
+        writer.append(ds)
+    assert not writer.path.exists()
+    writer = OutputWriter(tmp_path / "a.nc")
+    with pytest.raises(FormatError, match="dim 't'"):
+        writer.append(ds.isel(t=0))
+    writer.append(ds)
+    with pytest.raises(FormatError, match="not after the last"):
+        writer.append(ds)
+    for other in (ds.drop_vars("potential"), ds.isel(x=slice(0, 4))):
+        with pytest.raises(FormatError, match="potential"):
+            writer.append(other)
+
+
+def test_a_missing_extra_is_an_error_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "hdf5plugin", None)
+    with pytest.raises(ImportError, match=r"plasma-data\[compression\]"):
+        OutputWriter(tmp_path / "a.nc", compress=1e-2)

@@ -156,7 +156,7 @@ def test_what_cannot_be_compressed_is_kept_exactly(values: np.ndarray) -> None:
     ds = xr.Dataset({"v": (("t", "sample"), values)})
     small, encoding = compress(ds, 1e-3)
     xr.testing.assert_identical(small, ds)
-    assert encoding == {"v": {"zlib": True, "shuffle": True}}
+    assert encoding == {"v": {"zlib": True, "shuffle": True, "complevel": 1}}
 
 
 @pytest.mark.parametrize("method", METHODS)
