@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 import xarray as xr
 
 import plasma_data
-from plasma_data import Tolerance, compression, provenance, read, write
+from plasma_data import Tolerance, catalog, compression, provenance, read, write
 from plasma_data.compression import METHODS, compress, decompress
 
 pytest.importorskip("pcodec")
@@ -113,7 +114,7 @@ def test_the_time_codecs_keep_the_error_and_the_gaps(method: str, error: float) 
     values[0, 8] = np.nan
     ds = xr.Dataset({"v": (("sample", "t"), values.T)})
     small, _ = compress(ds, {"v": Tolerance(absolute=error, method=method)})
-    assert json.loads(small.v.attrs["compression"])["method"] == method
+    assert json.loads(small.v.attrs[compression.ATTRIBUTE])["method"] == method
     back = decoded(small).v
     assert back.dims == ("sample", "t")
     np.testing.assert_array_equal(np.isnan(back), np.isnan(ds.v))
@@ -138,7 +139,7 @@ def test_the_prediction_follows_a_gyration_better_than_knots() -> None:
     }
     assert sizes["prediction"] < 0.6 * sizes["knots"]
     auto, _ = compress(ds, {"v": Tolerance(absolute=1e-4)})
-    assert json.loads(auto.v.attrs["compression"])["method"] == "prediction"
+    assert json.loads(auto.v.attrs[compression.ATTRIBUTE])["method"] == "prediction"
 
 
 @pytest.mark.parametrize(
@@ -162,7 +163,7 @@ def test_what_cannot_be_compressed_is_kept_exactly(values: np.ndarray) -> None:
 def test_an_error_below_the_resolution_is_kept_exactly(method: str) -> None:
     ds = xr.Dataset({"v": (("t", "sample"), 1e10 + series())})
     small, _ = compress(ds, {"v": Tolerance(absolute=1e-9, method=method)})
-    if "compression" in small.v.attrs:  # SZ3 may keep such values without loss
+    if compression.ATTRIBUTE in small.v.attrs:  # SZ3 may keep such values without loss
         assert method == "sz3"
     else:
         xr.testing.assert_identical(small, ds)
@@ -173,7 +174,7 @@ def test_short_records_and_values_without_time(tmp_path: Path) -> None:
         {"v": (("t", "sample"), series(2, 50)), "w": (("sample",), np.arange(50.0))}
     )
     small, _ = compress(ds, 1e-2)
-    assert json.loads(small.v.attrs["compression"])["method"] == "sz3"
+    assert json.loads(small.v.attrs[compression.ATTRIBUTE])["method"] == "sz3"
     xr.testing.assert_identical(small.w, ds.w)
     named, _ = compress(ds, {"w": Tolerance(absolute=0.1, method="knots")})
     xr.testing.assert_identical(named, ds)
@@ -201,6 +202,8 @@ def test_wrong_settings(run: xr.Dataset, tmp_path: Path) -> None:
         Tolerance(1e-3, 1.0)
     with pytest.raises(ValueError, match="positive"):
         Tolerance(relative=0.0)
+    with pytest.raises(ValueError, match="finite"):
+        Tolerance(absolute=np.inf)
     with pytest.raises(ValueError, match="unknown method"):
         Tolerance(1e-3, method="zip")
     with pytest.raises(ValueError, match="no variables"):
@@ -213,8 +216,8 @@ def test_wrong_settings(run: xr.Dataset, tmp_path: Path) -> None:
 
 def test_a_newer_version_is_refused(run: xr.Dataset) -> None:
     small, _ = compress(run, {"potential": Tolerance(1e-2, method="knots")})
-    recipe = json.loads(small.potential.attrs["compression"])
-    small.potential.attrs["compression"] = json.dumps({**recipe, "version": 99})
+    recipe = json.loads(small.potential.attrs[compression.ATTRIBUTE])
+    small.potential.attrs[compression.ATTRIBUTE] = json.dumps({**recipe, "version": 99})
     with pytest.raises(ValueError, match="update"):
         decompress(small)
 
@@ -260,20 +263,40 @@ def test_a_scalar_is_kept_exactly() -> None:
     assert encoding == {"v": {}}
 
 
-def test_a_result_that_misses_the_error_is_not_used(
+@pytest.mark.parametrize("spoil", ["bound", "nan"])
+def test_a_series_that_misses_the_error_is_not_used(
+    monkeypatch: pytest.MonkeyPatch, spoil: str
+) -> None:
+    values = series()
+    values[7, 3] = np.nan if spoil == "nan" else values[7, 3]
+    ds = xr.Dataset({"v": (("t", "sample"), values)})
+    original = compression._from_series
+
+    def spoiled(*args: object) -> xr.DataArray:
+        out = original(*args)
+        # just past the error, or a number where there was none
+        out[7, 3] = 0.0 if spoil == "nan" else values[7, 3] + 0.1 * 1.001
+        return out
+
+    tolerance = {"v": Tolerance(absolute=0.1, method="knots")}
+    assert compression.ATTRIBUTE in compress(ds, tolerance)[0].v.attrs
+    monkeypatch.setattr(compression, "_from_series", spoiled)
+    xr.testing.assert_identical(compress(ds, tolerance)[0], ds)
+
+
+def test_an_sz3_result_that_misses_the_error_is_not_used(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    encode, decode = compression._CODECS["knots"]
-
-    def spoiled(*args: object) -> np.ndarray:
-        values = decode(*args)
-        values[7, 3] += 0.25
-        return values
-
-    monkeypatch.setitem(compression._CODECS, "knots", (encode, spoiled))
     ds = xr.Dataset({"v": (("t", "sample"), series())})
-    small, _ = compress(ds, {"v": Tolerance(absolute=0.1, method="knots")})
-    xr.testing.assert_identical(small, ds)
+    tolerance = {"v": Tolerance(absolute=0.01, method="sz3")}
+    assert compression.ATTRIBUTE in compress(ds, tolerance)[0].v.attrs
+    plugin = compression.load_filters()
+
+    class Loose:
+        SZ3 = staticmethod(lambda absolute: plugin.SZ3(absolute=1.5 * absolute))
+
+    monkeypatch.setattr(compression, "load_filters", lambda: Loose)
+    xr.testing.assert_identical(compress(ds, tolerance)[0], ds)
 
 
 def test_sz3_in_several_chunks(
@@ -285,3 +308,85 @@ def test_sz3_in_several_chunks(
     assert encoding["potential"]["chunksizes"] == (7, 12, 9)
     path = write(run, tmp_path / "run.nc", compress={"potential": tolerance})
     assert float(abs(read(path).potential - run.potential).max()) <= 1e-3
+
+
+@pytest.mark.parametrize("dims", [5, 6])
+def test_sz3_takes_more_dims_than_the_filter(tmp_path: Path, dims: int) -> None:
+    # in a process of its own: the filter ends it, with exit code 0, for 5 dims at once
+    script = f"""
+import numpy as np, xarray as xr
+from plasma_data import Tolerance
+from plasma_data.compression import compress, open_dataset
+shape = (6, 2, 4, 5, 3, 4)[:{dims}]
+names = ("t", "species", "x", "y", "z", "w")[:{dims}]
+ds = xr.Dataset({{"v": (names, np.random.default_rng(0).normal(size=shape).cumsum(0))}})
+out, encoding = compress(ds, {{"v": Tolerance(absolute=0.1, method="sz3")}})
+out.to_netcdf({str(tmp_path / "v.nc")!r}, engine="h5netcdf", encoding=encoding)
+with open_dataset({str(tmp_path / "v.nc")!r}) as back:
+    assert back.v.attrs.get("compression_method") == ("sz3" if {dims} == 5 else None)
+    assert float(abs(back.v - ds.v).max()) <= 0.1
+print("done")
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=100
+    )
+    assert done.stdout == "done\n", done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("method", ["auto", *METHODS])
+@pytest.mark.parametrize("constant", [0.0, 1e15])
+def test_a_constant_species_is_kept_exactly(
+    run: xr.Dataset, tmp_path: Path, method: str, constant: float
+) -> None:
+    run["flux_x"][:, 1] = constant  # next to electrons of 1e20
+    path = write(
+        run, tmp_path / "run.nc", compress={"flux_x": Tolerance(1e-3, method=method)}
+    )
+    back = read(path).flux_x
+    assert back.attrs["compression_error"] > 1e16
+    np.testing.assert_array_equal(back[:, 1], run.flux_x[:, 1])
+    assert float(abs(back - run.flux_x).max()) <= back.attrs["compression_error"]
+
+
+def test_a_constant_species_with_gaps() -> None:
+    values = np.stack([series(60, 8), np.full((60, 8), 3.0)], axis=1)
+    values[20:, 1, 2] = np.nan
+    ds = xr.Dataset({"v": (("t", "species", "sample"), values)})
+    back = decoded(compress(ds, 1e-3)[0]).v
+    np.testing.assert_array_equal(back[:, 1], ds.v[:, 1])
+
+
+def test_an_attribute_called_compression_is_the_users(
+    run: xr.Dataset, tmp_path: Path
+) -> None:
+    run.potential.attrs["compression"] = "none"
+    for compress_ in (None, 1e-2):
+        path = write(run, tmp_path / "run.nc", engine="h5netcdf", compress=compress_)
+        assert read(path).potential.attrs["compression"] == "none"
+
+
+def test_the_errors_of_two_compressions_add_up(run: xr.Dataset, tmp_path: Path) -> None:
+    once = read(
+        write(run, tmp_path / "a.nc", compress={"potential": Tolerance(absolute=0.1)})
+    )
+    twice = read(
+        write(once, tmp_path / "b.nc", compress={"potential": Tolerance(absolute=0.2)})
+    )
+    assert twice.potential.attrs["compression_error"] == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_the_catalogue_opens_compressed_files(
+    run: xr.Dataset, tmp_path: Path, method: str
+) -> None:
+    folder = tmp_path / "run"
+    folder.mkdir()
+    tolerance = Tolerance(absolute=0.01, method=method)
+    write(run, folder / "target.nc", compress={"potential": tolerance})
+    places = {"catalog": tmp_path / "runs", "remote": tmp_path / "remote"}
+    record = catalog.register(folder, study="s", preset="p", upload=True, **places)
+    ds = catalog.open(record.run_id, "target", mirror=tmp_path / "mirror", **places)
+    assert ds.potential.dims == run.potential.dims
+    assert float(abs(ds.potential - run.potential).max()) <= 0.01
+    assert ds.potential.attrs["compression_method"] == method
+    ds.close()

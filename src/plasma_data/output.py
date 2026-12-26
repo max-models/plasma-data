@@ -657,14 +657,8 @@ def read(path: str | Path, **kwargs: Any) -> xr.Dataset:
     xarray.Dataset
         The dataset, loaded into memory; ``mass`` and ``charge`` as lists.
     """
-    with xr.open_dataset(path, **kwargs) as opened:
-        ds = None if compression.needs_filter(opened) else opened.load()
-    if ds is None:
-        # the filter is known to the HDF5 library of h5py, not to that of netCDF4
-        compression.load_filters()
-        with xr.open_dataset(path, **{**kwargs, "engine": "h5netcdf"}) as opened:
-            ds = opened.load()
-    ds = compression.decompress(ds)
+    with compression.open_dataset(path, **kwargs) as opened:
+        ds = opened.load()
     for key in ("mass", "charge"):
         if key in ds.attrs:
             ds.attrs[key] = np.atleast_1d(ds.attrs[key]).tolist()

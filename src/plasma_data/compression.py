@@ -36,11 +36,13 @@ that has infinities, is stored without loss.
 
 from __future__ import annotations
 
+import io
 import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -52,13 +54,13 @@ if TYPE_CHECKING:
 else:
     xr = lazy_module("xarray")
 
-__all__ = ["METHODS", "Tolerance", "compress", "decompress"]
+__all__ = ["METHODS", "Tolerance", "compress", "decompress", "open_dataset"]
 
 #: The compression methods; ``"auto"`` tries all of them.
 METHODS = ("sz3", "knots", "prediction")
 
 #: The attribute of a compressed variable in a file: how to decode it, as JSON.
-ATTRIBUTE = "compression"
+ATTRIBUTE = "plasma_data_compression"
 _VERSION = 1
 
 #: The orders of the recurrences tried by the prediction, and the fixed point of their
@@ -71,6 +73,10 @@ _LARGEST = 2**36
 _KNOT_STEPS = (0.5, 1.0)
 #: The largest HDF5 chunk [bytes of the array]: the frames that SZ3 compresses together.
 _CHUNK_BYTES = 2**26
+#: The most dims longer than 1 of a chunk that SZ3 takes, and of the array: with more, the
+#: filter ends the process, or decodes garbage.
+_SZ3_DIMS = 4
+_SZ3_ARRAY_DIMS = 5
 #: Values sampled for the fit of the recurrence.
 _FIT_SAMPLES = 200_000
 
@@ -84,7 +90,8 @@ class Tolerance:
     relative : float, optional
         The error as a share of the variable's range (largest minus smallest value). With a
         ``species`` dim, of the smallest range of a species, so that the ions' flux is not
-        lost next to the electrons'.
+        lost next to the electrons'. A species that is constant does not count, and is
+        stored exactly.
     absolute : float, optional
         The error in the units of the variable. Give one of the two.
     method : str
@@ -113,11 +120,12 @@ class Tolerance:
         axis = variable.dims.index("species") if "species" in variable.dims else None
         values = np.asarray(variable.values, dtype=float)
         parts = [values] if axis is None else list(np.moveaxis(values, axis, 0))
-        ranges = [
-            float(np.ptp(known))
-            for part in parts
-            if (known := part[~np.isnan(part)]).size
-        ]
+        with np.errstate(over="ignore"):  # an infinite range is stored exactly
+            ranges = [
+                float(np.ptp(known))
+                for part in parts
+                if (known := part[~np.isnan(part)]).size
+            ]
         return self.relative * min((r for r in ranges if r > 0.0), default=0.0)
 
 
@@ -344,7 +352,39 @@ def _filled(values: np.ndarray, missing: np.ndarray) -> np.ndarray:
     return filled
 
 
-def _series(variable: xr.DataArray, method: str, error: float) -> xr.DataArray | None:
+def _constant_species(variable: xr.DataArray) -> dict[str, float]:
+    """Return the value of each species that has only one, by its index."""
+    constant = {}
+    if "species" in variable.dims:
+        for i in range(variable.sizes["species"]):
+            part = variable.isel(species=i).values
+            known = part[~np.isnan(part)]
+            if known.size and np.all(known == known[0]):
+                constant[str(i)] = float(known[0])
+    return constant
+
+
+def _restored(
+    values: np.ndarray, dims: tuple[Any, ...], recipe: Mapping[str, Any]
+) -> np.ndarray:
+    """Return the values with the constant species of the recipe put back exactly."""
+    constant = recipe.get("constant_species")
+    if not constant:
+        return values
+    values = values.copy()
+    by_species = np.moveaxis(values, dims.index("species"), 0)  # a view
+    for index, value in constant.items():
+        part = by_species[int(index)]
+        part[~np.isnan(part)] = value
+    return values
+
+
+def _series(
+    variable: xr.DataArray,
+    method: str,
+    error: float,
+    constant: Mapping[str, float],
+) -> xr.DataArray | None:
     """Encode the variable in time, as bytes with the recipe in its attributes."""
     if "t" not in variable.dims or variable.sizes["t"] < 3:
         return None
@@ -375,6 +415,7 @@ def _series(variable: xr.DataArray, method: str, error: float) -> xr.DataArray |
         "dtype": variable.dtype.str,
         "missing": bool(missing.any()),
         "bytes": [len(part) for part in parts],
+        "constant_species": dict(constant),
         **how,
     }
     return xr.DataArray(
@@ -401,6 +442,7 @@ def _from_series(variable: xr.DataArray, recipe: Mapping[str, Any]) -> xr.DataAr
         changes[np.cumsum(_unpack(parts[-1]))] = 1
         values[(np.cumsum(changes) % 2 == 1).reshape(series, times).T] = np.nan
     values = values.astype(np.dtype(recipe["dtype"])).reshape(recipe["shape"])
+    values = _restored(values, tuple(recipe["dims"]), recipe)
     return xr.DataArray(values, dims=recipe["dims"], attrs=variable.attrs).transpose(
         *recipe["original_dims"]
     )
@@ -412,23 +454,28 @@ def _sz3(variable: xr.DataArray, error: float) -> tuple[int, dict[str, Any]] | N
     # SZ3 does not keep the bound next to NaN, and reads any other type as garbage
     if values.dtype not in (np.float32, np.float64) or np.isnan(values).any():
         return None
+    if values.ndim > _SZ3_ARRAY_DIMS:
+        return None
     plugin = load_filters()
     import h5py
 
     chunks = list(values.shape)
-    frame = values.nbytes // max(chunks[0], 1)
-    chunks[0] = max(1, min(chunks[0], _CHUNK_BYTES // max(frame, 1)))
+    # SZ3 ends the process for more dims than this: split the first ones after the time
+    # (the species) into chunks of their own
+    for axis in range(1, len(chunks)):
+        if sum(size > 1 for size in chunks) > _SZ3_DIMS:
+            chunks[axis] = 1
+    frame = math.prod(chunks[1:]) * values.itemsize
+    chunks[0] = max(1, min(chunks[0], _CHUNK_BYTES // frame))
     encoding = {**plugin.SZ3(absolute=error), "chunksizes": tuple(chunks)}
-    with h5py.File("sz3", "w", driver="core", backing_store=False) as file:
-        # without a chunk cache, so that the values read back are the decoded ones
-        data = file.create_dataset(
-            "values",
-            data=values,
-            chunks=tuple(chunks),
-            rdcc_nbytes=0,
-            **plugin.SZ3(absolute=error),
+    stored = io.BytesIO()
+    with h5py.File(stored, "w") as file:
+        file.create_dataset(
+            "values", data=values, chunks=tuple(chunks), **plugin.SZ3(absolute=error)
         )
-        file.flush()
+    # a file opened again: before that, HDF5 returns the values it was given
+    with h5py.File(stored, "r") as file:
+        data: Any = file["values"]
         size, result = data.id.get_storage_size(), data[...]
     return (size, encoding) if _close(result, values, error) else None
 
@@ -447,19 +494,25 @@ def _compressed(
     if not 0.0 < error < math.inf or np.isnan(values).all():
         return variable, exact
     methods = METHODS if tolerance.method == "auto" else (tolerance.method,)
+    constant = _constant_species(variable)
     smallest, best = values.nbytes, (variable, exact)
     for method in methods:
         if method == "sz3":
             result = _sz3(variable, error)
             if result is not None and result[0] < smallest:
-                recipe = {"version": _VERSION, "method": "sz3", "error": error}
+                recipe = {
+                    "version": _VERSION,
+                    "method": "sz3",
+                    "error": error,
+                    "constant_species": constant,
+                }
                 smallest = result[0]
                 best = (
                     variable.assign_attrs({ATTRIBUTE: json.dumps(recipe)}),
                     result[1],
                 )
             continue
-        encoded = _series(variable, method, error)
+        encoded = _series(variable, method, error, constant)
         if encoded is None or encoded.size >= smallest:
             continue
         decoded = _from_series(encoded, json.loads(encoded.attrs[ATTRIBUTE]))
@@ -530,18 +583,58 @@ def decompress(ds: xr.Dataset) -> xr.Dataset:
     """Return a dataset read from a file with its compressed variables decoded.
 
     Their attributes ``compression_method`` and ``compression_error`` (the largest error,
-    in the units of the variable) say what was lost. A dataset without compressed variables
-    comes back as it is.
+    in the units of the variable) say what was lost; the error adds to that of an earlier
+    compression. A dataset without compressed variables comes back as it is.
     """
-    decoded = {}
+    decoded: dict[Any, Any] = {}
     for name, variable in ds.data_vars.items():
         recipe = _recipe(variable)
         if recipe is None:
             continue
+        data: Any = variable.variable  # not read before it is used
         if recipe["method"] != "sz3":
             variable = _from_series(variable, recipe)
+            data = variable.variable
+        elif recipe["constant_species"]:
+            values = _restored(variable.values, variable.dims, recipe)
+            data = variable.variable.copy(data=values)
         attrs = {k: v for k, v in variable.attrs.items() if k != ATTRIBUTE}
         attrs["compression_method"] = recipe["method"]
-        attrs["compression_error"] = recipe["error"]
-        decoded[name] = (variable.dims, variable.values, attrs)
+        before = float(attrs.get("compression_error", 0.0))
+        attrs["compression_error"] = before + recipe["error"]
+        decoded[name] = data.copy(deep=False)
+        decoded[name].attrs = attrs
+        decoded[name].encoding = {}
     return ds.assign(decoded) if decoded else ds
+
+
+def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
+    """Open a netCDF file as ``xarray.open_dataset`` does, with its variables decoded.
+
+    Parameters
+    ----------
+    path : str or Path
+        The file, compressed or not.
+    **kwargs
+        Passed to ``xarray.open_dataset``.
+
+    Returns
+    -------
+    xarray.Dataset
+        The dataset. The variables stored exactly or with SZ3 are read when they are used,
+        the others at once.
+    """
+    opened = xr.open_dataset(path, **kwargs)
+    try:
+        if needs_filter(opened):
+            # the filter is known to the HDF5 library of h5py, not to that of netCDF4
+            opened.close()
+            load_filters()
+            opened = xr.open_dataset(path, **{**kwargs, "engine": "h5netcdf"})
+        ds = decompress(opened)
+    except BaseException:
+        opened.close()
+        raise
+    if ds is not opened:
+        ds.set_close(opened.close)
+    return ds
