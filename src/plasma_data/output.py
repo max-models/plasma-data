@@ -618,10 +618,11 @@ def write(
         The file to write.
     compress : float, Tolerance or mapping, optional
         The largest error of the variables over ``t``, as a share of their range (of each
-        species' own), or a mapping from variable names to errors (:mod:`plasma_data.compression`). By default
-        everything is stored exactly.
+        species' own), or a mapping from variable names to errors
+        (:mod:`plasma_data.compression`). By default everything is stored exactly.
     **kwargs
-        Passed to ``xarray.Dataset.to_netcdf`` (``engine``, ``encoding``, ...).
+        Passed to ``xarray.Dataset.to_netcdf`` (``engine``, ``encoding``, ...). A variable
+        with an error in ``compress`` cannot have an ``encoding``.
 
     Returns
     -------
@@ -635,8 +636,13 @@ def write(
     if compress is not None:
         if kwargs.setdefault("engine", "h5netcdf") != "h5netcdf":
             raise ValueError("compressed files are written with engine='h5netcdf'")
-        out, encoding = compression.compress(out, compress)
-        kwargs["encoding"] = {**encoding, **(kwargs.get("encoding") or {})}
+        given = kwargs.get("encoding") or {}
+        chosen = compression.chosen_tolerances(out, compress)
+        both = sorted(set(given) & set(chosen))
+        if both:
+            raise ValueError(f"{both} are compressed, so they cannot have an encoding")
+        out, encoding = compression.compress_parts(out, chosen)
+        kwargs["encoding"] = {**encoding, **given}
     out.to_netcdf(path, **kwargs)
     return path
 

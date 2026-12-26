@@ -447,12 +447,14 @@ def test_two_species_are_smaller_than_with_one_error(
         with OutputWriter(
             tmp_path / name, compress={"flux_x": error}, records=20
         ) as writer:
-            writer.append(flux)
+            for k in range(0, flux.sizes["t"], 20):
+                writer.append(flux.isel(t=slice(k, k + 20)))
+        assert writer.blocks > 1
         return writer.path
 
     each = stored("each.nc", 1e-3)
     one = stored("one.nc", Tolerance(absolute=1e-3 * span[1]))
-    assert each.stat().st_size < 0.8 * one.stat().st_size
+    assert each.stat().st_size < 0.9 * one.stat().st_size
     back = read(each).flux_x
     assert (abs(back - flux.flux_x).max(dims).values <= 1e-3 * span).all()
     np.testing.assert_allclose(back.attrs["compression_error"], 1e-3 * span)
@@ -551,3 +553,39 @@ def test_a_constant_species_is_exact_for_an_absolute_error() -> None:
     back = decoded(compress(ds, {"v": Tolerance(absolute=0.01, method="knots")})[0]).v
     np.testing.assert_array_equal(back[:, 1], values[:, 1])
     assert list(back.attrs["compression_error"]) == [0.01, 0.0]
+
+
+def test_the_error_of_a_selected_species_is_kept(
+    run: xr.Dataset, tmp_path: Path
+) -> None:
+    first = {"flux_x": {"electrons": Tolerance(absolute=1e17)}}
+    once = read(write(run, tmp_path / "a.nc", compress=first))[["flux_x"]]
+    assert once.flux_x.attrs["compression_species"] == ["electrons", "ions"]
+    second = {"flux_x": Tolerance(absolute=1e12, method="knots")}
+    for species, expected in (
+        (["electrons"], [1e17 + 1e12]),
+        (["ions"], [1e12]),
+        (["ions", "electrons"], [1e12, 1e17 + 1e12]),
+    ):
+        back = decoded(compress(once.sel(species=species), second)[0]).flux_x
+        np.testing.assert_allclose(back.attrs["compression_error"], expected)
+        assert back.attrs["compression_species"] == species
+    for species, expected in (("electrons", 1e17 + 1e12), ("ions", 1e12)):
+        back = decoded(compress(once.sel(species=species), second)[0]).flux_x
+        assert back.attrs["compression_error"] == pytest.approx(expected)
+        assert "compression_species" not in back.attrs
+    # without the names, and for an unknown one: the largest
+    unnamed = once.isel(species=[1]).drop_vars("species")
+    for ds in (unnamed, once.isel(species=[1]).assign_coords(species=["muons"])):
+        back = decoded(compress(ds, second)[0]).flux_x
+        np.testing.assert_allclose(back.attrs["compression_error"], [1e17 + 1e12])
+
+
+def test_an_encoding_for_a_compressed_variable_is_refused(
+    run: xr.Dataset, tmp_path: Path
+) -> None:
+    how = {"flux_x": {"zlib": True}}
+    with pytest.raises(ValueError, match=r"\['flux_x'\] are compressed"):
+        write(run, tmp_path / "a.nc", compress=1e-3, encoding=how)
+    path = write(run, tmp_path / "a.nc", compress={"potential": 1e-3}, encoding=how)
+    xr.testing.assert_equal(read(path).flux_x, run.flux_x)

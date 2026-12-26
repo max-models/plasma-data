@@ -488,3 +488,33 @@ def test_an_error_for_one_species(tmp_path: Path) -> None:
     assert (
         back.attrs["compression_error"][0] > 0.0 == back.attrs["compression_error"][1]
     )
+
+
+def test_many_species_keep_their_order(tmp_path: Path) -> None:
+    names = [f"s{k}" for k in range(12)]  # HDF5 lists 10 and 11 before 2
+    ds = run_output(20).drop_dims(["species", "x", "y"]).assign_coords(species=names)
+    orbits = np.arange(1.0, 13.0)[:, None] * np.sin(np.arange(20)[:, None, None] * 0.1)
+    ds["sample_x"] = (("t", "species", "sample"), orbits, {"units": "m"})
+    ds.attrs.update(mass=[1e-27] * 12, charge=[1.6e-19] * 12)
+    with OutputWriter(tmp_path / "a.nc", compress=1e-3, records=10) as writer:
+        writer.append(ds)
+    back = read(writer.path).sample_x
+    assert back.attrs["compression_species"] == names
+    errors = back.attrs["compression_error"]
+    assert (np.diff(errors) > 0.0).all()
+    assert (abs(back - ds.sample_x).max(["t", "sample"]) <= errors).all()
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_compressed_output_written_again_in_blocks(tmp_path: Path, number: int) -> None:
+    ds = run_output(30)[["flux_x"]].isel(species=slice(0, number))
+    ds.attrs.update(mass=[1e-27] * number, charge=[1.6e-19] * number)
+    first = {"flux_x": Tolerance(absolute=1e17, method="knots")}
+    once = read(write(ds, tmp_path / "a.nc", compress=first))
+    once.flux_x.values[10:20] = 3.0  # a block that is stored exactly
+    with OutputWriter(tmp_path / "b.nc", compress=first, records=10) as writer:
+        for k in range(0, 30, 10):
+            writer.append(once.isel(t=slice(k, k + 10)))
+    errors = read(writer.path).flux_x.attrs["compression_error"]
+    assert errors.shape == (number,)
+    assert errors[0] == pytest.approx(2e17)

@@ -74,6 +74,8 @@ _VERSION = 2
 BLOCKS = "plasma_data_blocks"
 #: The attribute of a variable in a block: its dims, and whether it is a coordinate.
 _LAYOUT = "plasma_data_layout"
+#: The attributes of a decoded variable that say what was lost.
+_LOSS = ("compression_method", "compression_error", "compression_species")
 
 #: The error of one variable, as a user gives it.
 _Error: TypeAlias = "float | Tolerance | Mapping[Any, float | Tolerance]"
@@ -468,7 +470,7 @@ def _sz3(variable: xr.DataArray, error: float) -> tuple[int, dict[str, Any]] | N
 
     chunks = list(values.shape)
     # SZ3 ends the process for more dims than this: split the first ones after the time
-    # (the species) into chunks of their own
+    # into chunks of their own
     for axis in range(1, len(chunks)):
         if sum(size > 1 for size in chunks) > _SZ3_DIMS:
             chunks[axis] = 1
@@ -665,48 +667,68 @@ def needs_filter(ds: xr.Dataset) -> bool:
     return any(recipe and recipe["method"] == "sz3" for recipe in recipes)
 
 
-def _error_before(variable: xr.DataArray, count: int) -> np.ndarray:
-    """Return the errors of an earlier compression; 0 for attributes that are not ours."""
+def _labels(ds: xr.Dataset) -> list[str] | None:
+    """Return the names of the species, or of the one that was selected."""
+    if "species" not in ds.coords:
+        return None
+    return [str(label) for label in np.atleast_1d(ds["species"].values).tolist()]
+
+
+def _error_before(
+    variable: xr.DataArray, count: int, labels: list[str] | None
+) -> np.ndarray:
+    """Return the errors of an earlier compression; 0 for attributes that are not ours.
+
+    They are looked up by the names of the species, which may have been selected or
+    reordered since. Where that is not possible, the largest one holds for all.
+    """
     method = variable.attrs.get("compression_method")
-    error = np.asarray(variable.attrs.get("compression_error"))
+    errors = np.atleast_1d(np.asarray(variable.attrs.get("compression_error")))
     ours = isinstance(method, str) and all(m in METHODS for m in method.split(", "))
-    if not ours or error.dtype.kind != "f" or error.size not in (1, count):
+    if not ours or errors.dtype.kind != "f" or not errors.size:
         return np.zeros(count)
-    return np.broadcast_to(error.reshape(-1), count)
+    before = np.atleast_1d(np.asarray(variable.attrs.get("compression_species")))
+    if labels is None or len(labels) != count or before.size != errors.size:
+        return np.full(count, errors.max())
+    return np.array(
+        [
+            errors[before == label].max() if label in before else errors.max()
+            for label in labels
+        ]
+    )
 
 
-def _decoded(parts: list[xr.DataArray], recipes: list[dict[str, Any]]) -> xr.Variable:
+def _decoded(
+    parts: list[xr.DataArray], recipes: list[dict[str, Any]], labels: list[str] | None
+) -> xr.Variable:
     """Return a variable from its species, or from itself, with what was lost."""
     decoded = [
         part if recipe["method"] in ("sz3", "exact") else _from_series(part, recipe)
         for part, recipe in zip(parts, recipes, strict=True)
     ]
-    errors = _error_before(parts[0], len(parts)) + [r["error"] for r in recipes]
+    errors = _error_before(parts[0], len(parts), labels) + [r["error"] for r in recipes]
     if "species_of" in recipes[0]:
         axis = recipes[0]["species_of"][2]
         dims = list(decoded[0].dims)
         dims.insert(axis, "species")
         values = np.stack([part.values for part in decoded], axis=axis)
+        values = values.astype(decoded[0].dtype, copy=False)  # its byte order
         variable, error = xr.Variable(dims, values), errors
     else:
         variable, error = decoded[0].variable.copy(deep=False), float(errors[0])
-    attrs = {k: v for k, v in parts[0].attrs.items() if k != ATTRIBUTE}
+    ours = (ATTRIBUTE, "compression_species")
+    attrs = {k: v for k, v in parts[0].attrs.items() if k not in ours}
     used = {recipe["method"] for recipe in recipes}
     attrs["compression_method"] = ", ".join(m for m in METHODS if m in used)
     attrs["compression_error"] = error
+    if "species_of" in recipes[0] and labels is not None:
+        attrs["compression_species"] = labels
     variable.attrs, variable.encoding = attrs, {}
     return variable
 
 
-def decompress(ds: xr.Dataset) -> xr.Dataset:
-    """Return a dataset read from a file with its compressed variables decoded.
-
-    Their attributes ``compression_method`` and ``compression_error`` (the largest error,
-    in the units of the variable; with a ``species`` dim an array, 0 for a species stored
-    exactly) say what was lost; the error adds to that of an earlier compression, and
-    attributes of these names that a user set are replaced. A dataset without compressed
-    variables comes back as it is.
-    """
+def _decompressed(ds: xr.Dataset, labels: list[str] | None) -> xr.Dataset:
+    """Decompress a dataset whose species have these names."""
     parts: dict[str, list[tuple[int, xr.DataArray, dict[str, Any]]]] = {}
     variables: dict[str, Any] = {}
     for key in map(str, ds.data_vars):
@@ -726,8 +748,21 @@ def decompress(ds: xr.Dataset) -> xr.Dataset:
         return ds
     for name, found in parts.items():
         found.sort(key=lambda part: part[0])
-        variables[name] = _decoded([p[1] for p in found], [p[2] for p in found])
+        variables[name] = _decoded([p[1] for p in found], [p[2] for p in found], labels)
     return xr.Dataset(variables, coords=ds.coords, attrs=ds.attrs)
+
+
+def decompress(ds: xr.Dataset) -> xr.Dataset:
+    """Return a dataset read from a file with its compressed variables decoded.
+
+    Their attributes ``compression_method`` and ``compression_error`` (the largest error,
+    in the units of the variable; with a ``species`` dim an array, 0 for a species stored
+    exactly) say what was lost, and ``compression_species`` names the species of the
+    errors, also after some were selected. The error adds to that of an earlier
+    compression, and attributes of these names that a user set are replaced. A dataset
+    without compressed variables comes back as it is.
+    """
+    return _decompressed(ds, _labels(ds))
 
 
 def block_name(index: int) -> str:
@@ -792,21 +827,30 @@ def _joined(path: str | Path, count: int, **kwargs: Any) -> xr.Dataset:
     with xr.open_dataset(path, **{**kwargs, "engine": "h5netcdf"}) as opened:
         joined = opened.load()
     del joined.attrs[BLOCKS]
+    labels = _labels(joined)
     with h5py.File(path, "r") as file:
-        blocks = [decompress(_read_block(file[block_name(k)])) for k in range(count)]
+        blocks = [
+            _decompressed(_read_block(file[block_name(k)]), labels)
+            for k in range(count)
+        ]
     for name in blocks[0].variables if blocks else ():
         parts = [block[name] for block in blocks]
         attrs = {
-            key: value
-            for key, value in parts[0].attrs.items()
-            if key not in ("compression_method", "compression_error")
+            key: value for key, value in parts[0].attrs.items() if key not in _LOSS
         }
-        lossy = [part.attrs for part in parts if "compression_method" in part.attrs]
+        lossy = [part for part in parts if "compression_method" in part.attrs]
         if lossy:
-            methods = {m for a in lossy for m in a["compression_method"].split(", ")}
+            methods = {
+                m for p in lossy for m in p.attrs["compression_method"].split(", ")
+            }
             attrs["compression_method"] = ", ".join(m for m in METHODS if m in methods)
-            errors = np.max([a["compression_error"] for a in lossy], axis=0)
-            attrs["compression_error"] = errors if errors.ndim else float(errors)
+            # a block stored exactly has the attributes of an earlier compression
+            species = "species" in parts[0].dims
+            size = parts[0].sizes["species"] if species else 1
+            errors = np.max([_error_before(p, size, labels) for p in lossy], axis=0)
+            attrs["compression_error"] = errors if species else float(errors[0])
+            if species and labels is not None:
+                attrs["compression_species"] = labels
         values = np.concatenate(
             [part.values for part in parts], axis=parts[0].dims.index("t")
         )
@@ -828,7 +872,8 @@ def open_dataset(path: str | Path, **kwargs: Any) -> xr.Dataset:
     -------
     xarray.Dataset
         The dataset. The variables stored exactly, and those without species stored with
-        SZ3, are read when they are used, the others, and a file written in blocks (:mod:`plasma_data.stream`), at once.
+        SZ3, are read when they are used, the others, and a file written in blocks
+        (:mod:`plasma_data.stream`), at once.
     """
     opened = xr.open_dataset(path, **kwargs)
     try:
