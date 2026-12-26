@@ -67,6 +67,9 @@ class OutputWriter:
         The times per block. More of them compress better and need more memory.
     max_bytes : int
         A block is also written when the buffer reaches this size.
+    check_format : bool
+        Whether the records must follow the output format. Without it any dataset over ``t``
+        can be written, and :func:`plasma_data.compression.open_dataset` reads it.
     """
 
     def __init__(
@@ -76,6 +79,7 @@ class OutputWriter:
         compress: float | Tolerance | Mapping[str, Any] | None = None,
         records: int = 256,
         max_bytes: int = 2**28,
+        check_format: bool = True,
     ) -> None:
         if int(records) < 1 or int(max_bytes) < 1:
             raise ValueError("records and max_bytes must be at least 1")
@@ -85,6 +89,7 @@ class OutputWriter:
         self.compress = compress
         self.records = int(records)
         self.max_bytes = int(max_bytes)
+        self.check_format = check_format
         #: the number of blocks and of times in the file
         self.blocks = 0
         self.times = 0
@@ -130,7 +135,8 @@ class OutputWriter:
         """
         if not ds.sizes.get("t"):
             raise FormatError("records need the dim 't', with at least one time")
-        check(ds)
+        if self.check_format:
+            check(ds)
         fixed = [name for name in ds.variables if "t" not in ds[name].dims]
         new = ds.drop_vars(fixed)
         static = ds[fixed]

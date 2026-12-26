@@ -17,7 +17,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `catalog.open` too. Needs the `compression` extra.
 - `plasma_data.OutputWriter`: output written while a run goes. Records are buffered, compressed
   and appended in blocks (`records=256`), so the memory is that of one block and a run that is
-  killed keeps every complete block; `plasma_data.read` joins them.
+  killed keeps every complete block; `plasma_data.read` joins them. `check_format=False` takes
+  datasets over `t` that are not in the output format.
 - Compressed files: faster to write (the prediction is fitted to 50 000 values and the variables
   stored exactly use zlib level 1), a few per cent larger.
 
