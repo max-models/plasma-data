@@ -353,7 +353,31 @@ def test_a_constant_species_with_gaps() -> None:
     values[20:, 1, 2] = np.nan
     ds = xr.Dataset({"v": (("t", "species", "sample"), values)})
     back = decoded(compress(ds, 1e-3)[0]).v
+    assert "compression_method" in back.attrs
     np.testing.assert_array_equal(back[:, 1], ds.v[:, 1])
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_constant_species_on_the_last_axis(tmp_path: Path, method: str) -> None:
+    values = np.stack([series(60, 8), np.full((60, 8), 1e-7)], axis=-1)
+    ds = xr.Dataset({"v": (("t", "sample", "species"), values)})
+    small, encoding = compress(ds, {"v": Tolerance(1e-3, method=method)})
+    small.to_netcdf(tmp_path / "v.nc", engine="h5netcdf", encoding=encoding)
+    with compression.open_dataset(tmp_path / "v.nc") as back:
+        assert back.v.attrs["compression_method"] == method
+        np.testing.assert_array_equal(back.v[..., 1], values[..., 1])
+        error = float(abs(back.v - values).max())
+    assert 0.0 < error <= back.v.attrs["compression_error"]
+
+
+@pytest.mark.parametrize("value", ["5 %", [0.1, 0.2], 0.1])
+def test_an_attribute_called_compression_error_does_not_matter(
+    run: xr.Dataset, tmp_path: Path, value: object
+) -> None:
+    run.potential.attrs["compression_error"] = value
+    tolerance = Tolerance(absolute=0.02)
+    path = write(run, tmp_path / "run.nc", compress={"potential": tolerance})
+    assert read(path).potential.attrs["compression_error"] == 0.02
 
 
 def test_an_attribute_called_compression_is_the_users(

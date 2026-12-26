@@ -579,12 +579,21 @@ def needs_filter(ds: xr.Dataset) -> bool:
     return any(recipe and recipe["method"] == "sz3" for recipe in recipes)
 
 
+def _error_before(variable: xr.DataArray) -> float:
+    """Return the error of an earlier compression; 0 for attributes that are not ours."""
+    method = variable.attrs.get("compression_method")
+    error = variable.attrs.get("compression_error")
+    ours = isinstance(method, str) and method in METHODS
+    return float(error) if ours and isinstance(error, (float, np.floating)) else 0.0
+
+
 def decompress(ds: xr.Dataset) -> xr.Dataset:
     """Return a dataset read from a file with its compressed variables decoded.
 
     Their attributes ``compression_method`` and ``compression_error`` (the largest error,
     in the units of the variable) say what was lost; the error adds to that of an earlier
-    compression. A dataset without compressed variables comes back as it is.
+    compression, and attributes of these names that a user set are replaced. A dataset
+    without compressed variables comes back as it is.
     """
     decoded: dict[Any, Any] = {}
     for name, variable in ds.data_vars.items():
@@ -600,8 +609,7 @@ def decompress(ds: xr.Dataset) -> xr.Dataset:
             data = variable.variable.copy(data=values)
         attrs = {k: v for k, v in variable.attrs.items() if k != ATTRIBUTE}
         attrs["compression_method"] = recipe["method"]
-        before = float(attrs.get("compression_error", 0.0))
-        attrs["compression_error"] = before + recipe["error"]
+        attrs["compression_error"] = _error_before(variable) + recipe["error"]
         decoded[name] = data.copy(deep=False)
         decoded[name].attrs = attrs
         decoded[name].encoding = {}
