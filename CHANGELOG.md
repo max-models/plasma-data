@@ -5,6 +5,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- CI: a pull request into `devel` runs the tests not marked `slow` on Python 3.13, and only the notebooks it changes. All of
+  them run every night on `devel` and on pull requests into `main`. A failure of the nightly run opens an issue.
+
 ### Added
 
 - `plasma_data.compression`: fields, moments and marker trajectories stored with a largest error
