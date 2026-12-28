@@ -71,6 +71,7 @@ optional-dependencies.test = [
   "openpmd-validator",
   "pytest",
   "pytest-cov",
+  "pytest-xdist",
   "plasma-data[analysis,catalog,compression,openpmd]",
 ]
 urls.Source = "https://github.com/max-models/plasma-data"
@@ -105,7 +106,10 @@ typeCheckingMode = "standard"
 ini_options.pythonpath = [ "src" ]
 ini_options.testpaths = [ "src" ]
 ini_options.addopts = "-ra"
-ini_options.markers = [ "convergence: an order-of-accuracy test of a method card" ]
+ini_options.markers = [
+  "convergence: an order-of-accuracy test of a method card",
+  "slow: takes more than about two seconds; not run on pull requests into devel",
+]
 
 [tool.coverage]
 run.omit = [ "*/tests/*" ]

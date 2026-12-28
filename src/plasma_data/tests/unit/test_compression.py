@@ -310,6 +310,7 @@ def test_an_sz3_result_that_misses_the_error_is_not_used(
     xr.testing.assert_identical(compress(ds, tolerance)[0], ds)
 
 
+@pytest.mark.slow
 def test_sz3_in_several_chunks(
     run: xr.Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -321,6 +322,7 @@ def test_sz3_in_several_chunks(
     assert float(abs(read(path).potential - run.potential).max()) <= 1e-3
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("dims", [5, 6, 7])
 def test_sz3_takes_more_dims_than_the_filter(tmp_path: Path, dims: int) -> None:
     # in a process of its own: the filter ends it, with exit code 0, for 5 dims at once

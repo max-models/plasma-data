@@ -160,17 +160,20 @@ def test_synthetic_buneman_is_found_and_predicted() -> None:
     assert "drift through the ions" in mode.reason
 
 
+@pytest.mark.slow
 def test_nothing_grows_in_noise() -> None:
     report = instability_report(_dataset([(1e15, 0.0, 1e6)], ions=PROTON))
     assert not report.unstable
     assert str(report).count("Penrose") == 2
 
 
+@pytest.mark.slow
 def test_heating_without_growth_is_flagged() -> None:
     report = instability_report(_dataset([(1e15, 0.0, 1e6)], ions=PROTON, heating=1.5))
     assert any("heated by 50 %" in w for w in report.warnings)
 
 
+@pytest.mark.slow
 def test_the_numerical_warnings() -> None:
     ds = _dataset([(1e15, 0.0, 1e6)], ions=PROTON, nodes=32, length=128.0, dt=2.5)
     warnings = instability_report(ds).warnings
@@ -202,6 +205,7 @@ def test_grid_scale_growth_is_numerical() -> None:
     assert report.modes[0].name == "numerical (finite-grid instability)"
 
 
+@pytest.mark.slow
 def test_without_samples_every_species_is_one_population() -> None:
     ds = _dataset([(1e15, 0.0, 1e6)], ions=PROTON, samples=False)
     pops = populations(ds)
@@ -456,6 +460,7 @@ def test_the_report_as_a_table() -> None:
     )
 
 
+@pytest.mark.slow
 def test_two_electron_species_are_checked_together() -> None:
     ds = _dataset([(1e15, 0.0, 1e6)], ions=PROTON)
     second = ds.isel(species=[0]).assign_coords(species=["beam"])

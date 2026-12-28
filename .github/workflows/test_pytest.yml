@@ -1,5 +1,9 @@
 name: Test Pytest
 
+# A pull request into devel runs the tests not marked "slow" on the newest Python, a pull request
+# into main and the nightly run of devel all of them on every Python. See shared_plan.yml and
+# shared_pytest.yml in the Python template of max-models.
+
 on:
   push:
     branches:
@@ -7,6 +11,16 @@ on:
       - devel
   # any base: a stacked pull request targets the branch below it
   pull_request:
+  schedule:
+    - cron: "31 1 * * *" # does nothing if devel did not change
+  workflow_dispatch: # all tests, on any branch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
@@ -14,36 +28,20 @@ env:
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
+  plan:
+    permissions:
+      actions: read
+      contents: read
+    uses: max-models/template-python/.github/workflows/shared_plan.yml@devel
+
   pytest:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up uv and Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-          enable-cache: true
-
-      - name: Install project
-        run: uv sync --extra test
-
-      - name: Run tests with coverage
-        run: uv run pytest --cov --cov-report=xml --cov-report=term .
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.xml
-          flags: python-${{ matrix.python-version }}
-          fail_ci_if_error: false
+    needs: plan
+    if: needs.plan.outputs.level != 'none'
+    uses: max-models/template-python/.github/workflows/shared_pytest.yml@devel
+    with:
+      level: ${{ needs.plan.outputs.level }}
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # PyPI rejects a release whose metadata has a direct reference (name @ git+...), so a pull
   # request to main fails here instead of the release after the merge.
@@ -70,16 +68,28 @@ jobs:
   # The one check that a PR into devel requires: it fails unless every job above passed.
   tests-ok:
     if: always()
-    needs: [pytest, no-direct-references]
+    needs: [plan, pytest, no-direct-references]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Check that every job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          MAY_SKIP: "no-direct-references"
+          # a scheduled run without new commits skips the tests
+          MAY_SKIP: no-direct-references ${{ needs.plan.outputs.level == 'none' && 'pytest' || '' }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --arg skip "$MAY_SKIP" 'all(to_entries[];
             .value.result == "success"
             or (.value.result == "skipped" and (.key | IN($skip | split(" ")[]))))' > /dev/null
+
+  # An issue when the full tests of devel fail, closed when they pass again.
+  report:
+    if: always() && github.event_name != 'pull_request' && !contains(fromJSON('["light", "none"]'), needs.plan.outputs.level)
+    needs: [plan, pytest, no-direct-references]
+    permissions:
+      actions: read
+      issues: write
+    uses: max-models/template-python/.github/workflows/shared_failure_issue.yml@devel
+    with:
+      results: ${{ toJSON(needs) }}
