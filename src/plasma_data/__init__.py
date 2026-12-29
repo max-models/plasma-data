@@ -36,11 +36,16 @@
   bucket read with rclone and a local mirror), imported as a submodule.
 """
 
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING, Any
 
 import scope_profiler as sp
 
 from plasma_data._profiling import PROFILE_TAGS
+
+# `beam_markers` and `mapped_grid` are also the names of their modules, which would take the
+# place of the functions on a later import: these two are not lazy
 from plasma_data.beam_markers import (
     BEAM_MARKERS_FORMAT,
     ENERGY_COMPONENTS,
@@ -54,18 +59,6 @@ from plasma_data.beam_markers import (
     validate_beam_markers,
     write_beam_markers,
 )
-from plasma_data.compression import Tolerance
-from plasma_data.desc import DESC_DIMS, DESC_POLOIDAL, from_desc, is_desc
-from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
-from plasma_data.gempicx import (
-    GempicxOutput,
-    GempicxUnits,
-    read_gempicx_fields,
-    read_gempicx_particles,
-    read_gempicx_reduced,
-    read_gempicx_run,
-)
-from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
 from plasma_data.mapped_grid import (
     MAPPED_GRID_FORMAT,
     MAPPED_LOGICAL,
@@ -77,25 +70,80 @@ from plasma_data.mapped_grid import (
     validate_mapped_grid,
     write_mapped_grid,
 )
-from plasma_data.output import (
-    AXES,
-    FORMAT,
-    FRAMES,
-    PROVENANCE,
-    FormatError,
-    check,
-    marker_samples,
-    moment_units,
-    parse_frame_axes,
-    provenance,
-    read,
-    validate,
-    write,
-)
-from plasma_data.polarfeec import from_polarfeec, is_polarfeec
-from plasma_data.run_output import RunOutput
-from plasma_data.stream import OutputWriter
-from plasma_data.struphy import from_struphy, is_struphy, to_struphy
+
+if TYPE_CHECKING:
+    from plasma_data.compression import Tolerance
+    from plasma_data.desc import DESC_DIMS, DESC_POLOIDAL, from_desc, is_desc
+    from plasma_data.field_map import FIELD_MAP_FORMAT, FieldMap, validate_field_map
+    from plasma_data.gempicx import (
+        GempicxOutput,
+        GempicxUnits,
+        read_gempicx_fields,
+        read_gempicx_particles,
+        read_gempicx_reduced,
+        read_gempicx_run,
+    )
+    from plasma_data.gvec import GVEC_DIMS, from_gvec, is_gvec
+    from plasma_data.output import (
+        AXES,
+        FORMAT,
+        FRAMES,
+        PROVENANCE,
+        FormatError,
+        check,
+        marker_samples,
+        moment_units,
+        parse_frame_axes,
+        provenance,
+        read,
+        validate,
+        write,
+    )
+    from plasma_data.polarfeec import from_polarfeec, is_polarfeec
+    from plasma_data.run_output import RunOutput
+    from plasma_data.stream import OutputWriter
+    from plasma_data.struphy import from_struphy, is_struphy, to_struphy
+
+#: The module of each public name, imported when the name is first read.
+_MODULES = {
+    "AXES": "plasma_data.output",
+    "DESC_DIMS": "plasma_data.desc",
+    "DESC_POLOIDAL": "plasma_data.desc",
+    "FIELD_MAP_FORMAT": "plasma_data.field_map",
+    "FORMAT": "plasma_data.output",
+    "FRAMES": "plasma_data.output",
+    "FieldMap": "plasma_data.field_map",
+    "FormatError": "plasma_data.output",
+    "GVEC_DIMS": "plasma_data.gvec",
+    "GempicxOutput": "plasma_data.gempicx",
+    "GempicxUnits": "plasma_data.gempicx",
+    "OutputWriter": "plasma_data.stream",
+    "PROVENANCE": "plasma_data.output",
+    "RunOutput": "plasma_data.run_output",
+    "Tolerance": "plasma_data.compression",
+    "check": "plasma_data.output",
+    "from_desc": "plasma_data.desc",
+    "from_gvec": "plasma_data.gvec",
+    "from_polarfeec": "plasma_data.polarfeec",
+    "from_struphy": "plasma_data.struphy",
+    "is_desc": "plasma_data.desc",
+    "is_gvec": "plasma_data.gvec",
+    "is_polarfeec": "plasma_data.polarfeec",
+    "is_struphy": "plasma_data.struphy",
+    "marker_samples": "plasma_data.output",
+    "moment_units": "plasma_data.output",
+    "parse_frame_axes": "plasma_data.output",
+    "provenance": "plasma_data.output",
+    "read": "plasma_data.output",
+    "read_gempicx_fields": "plasma_data.gempicx",
+    "read_gempicx_particles": "plasma_data.gempicx",
+    "read_gempicx_reduced": "plasma_data.gempicx",
+    "read_gempicx_run": "plasma_data.gempicx",
+    "to_struphy": "plasma_data.struphy",
+    "validate": "plasma_data.output",
+    "validate_field_map": "plasma_data.field_map",
+    "write": "plasma_data.output",
+}
 
 __all__ = [
     "AXES",
@@ -162,5 +210,18 @@ try:
 except PackageNotFoundError:  # not installed, e.g. run from a source tree
     __version__ = "0.0.0+unknown"
 
-# The decorated functions pick the tag up, so registering after the imports is in time.
+# The decorated functions pick the tag up when they run, so it does not matter which are loaded.
 sp.register_opt_in_tag(*PROFILE_TAGS)
+
+
+def __getattr__(name: str) -> Any:
+    """Import a public name on first use, so that importing the package stays fast."""
+    if name not in _MODULES:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(_MODULES[name]), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_MODULES})

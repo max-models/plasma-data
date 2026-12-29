@@ -38,9 +38,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import scipy
 import scope_profiler as sp
 from methodcard import ConvergenceProblem, method
-from scipy.interpolate import RegularGridInterpolator
 
 from plasma_data._common import AXES, FormatError, check_coordinates, check_frame
 from plasma_data._lazy import lazy_module
@@ -195,7 +195,7 @@ class FieldMap:
         self._columns = [AXES.index(dim) for dim in self.dims]
         self._lower = np.array([axis[0] for axis in self._points])
         self._upper = np.array([axis[-1] for axis in self._points])
-        self._interpolators: dict[str, RegularGridInterpolator] = {}
+        self._interpolators: dict[str, scipy.interpolate.RegularGridInterpolator] = {}
 
     @property
     def frame(self) -> str:
@@ -357,7 +357,7 @@ class FieldMap:
         """Return the component ``name`` at ``positions`` ``(N, ndim)``."""
         if name not in self._interpolators:
             # the positions are clipped to the map, so the interpolator never extrapolates
-            self._interpolators[name] = RegularGridInterpolator(
+            self._interpolators[name] = scipy.interpolate.RegularGridInterpolator(
                 self._points, np.asarray(self.dataset[name].values, dtype=float)
             )
         if max(self._columns) >= positions.shape[1]:
