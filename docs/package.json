@@ -16,9 +16,9 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.3",
+    "@astrojs/starlight": "^0.43.4",
     "@max-models/maxpages": "github:max-models/maxpages#v0",
-    "astro": "^7.5.2",
+    "astro": "^7.5.3",
     "sharp": "^0.35.6"
   },
   "starlight-notebooks": {
