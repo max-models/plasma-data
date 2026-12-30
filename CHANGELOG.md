@@ -13,6 +13,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.write_vtk`: gridded datasets as files for ParaView, VisIt and PyVista, without VTK as a dependency. It takes
+  the mapped-grid layout, the output format and the patches of a refined mesh of patchwork (`mesh.to_xarray(patch=...)`), on
+  straight and mapped domains, at one time or several. Coarse cells below a finer patch are hidden, and angles around a whole
+  period are closed.
 - `plasma_data.compression`: fields, moments and marker trajectories stored with a largest error
   at every value, with `plasma_data.write(ds, path, compress=1e-3)` (a share of each variable's
   range, with species of each one's own), a mapping from variable names or from the species of a

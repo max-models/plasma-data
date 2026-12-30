@@ -22,6 +22,8 @@
   (:func:`~plasma_data.desc.from_desc`);
 - :mod:`plasma_data.field_map`: gridded external fields in the same coordinates and units,
   read, written and interpolated (:class:`~plasma_data.field_map.FieldMap`);
+- :mod:`plasma_data.vtk`: gridded datasets, also mapped and refined ones, as files for ParaView
+  (:func:`~plasma_data.vtk.write_vtk`);
 - :mod:`plasma_data.beam_markers`: the markers one beam code hands to the next (positions,
   velocities, particles per second, charge states, beamlets) and the placement of a
   beamline in a machine (:class:`~plasma_data.beam_markers.Placement`);
@@ -103,6 +105,7 @@ if TYPE_CHECKING:
     from plasma_data.run_output import RunOutput
     from plasma_data.stream import OutputWriter
     from plasma_data.struphy import from_struphy, is_struphy, to_struphy
+    from plasma_data.vtk import write_vtk
 
 #: The module of each public name, imported when the name is first read.
 _MODULES = {
@@ -143,6 +146,7 @@ _MODULES = {
     "validate": "plasma_data.output",
     "validate_field_map": "plasma_data.field_map",
     "write": "plasma_data.output",
+    "write_vtk": "plasma_data.vtk",
 }
 
 __all__ = [
@@ -203,6 +207,7 @@ __all__ = [
     "write",
     "write_beam_markers",
     "write_mapped_grid",
+    "write_vtk",
 ]
 
 try:

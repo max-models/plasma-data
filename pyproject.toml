@@ -72,6 +72,8 @@ optional-dependencies.test = [
   "pytest",
   "pytest-cov",
   "pytest-xdist",
+  # the tests of plasma_data.vtk read the files with VTK
+  "vtk",
   "plasma-data[analysis,catalog,compression,openpmd]",
 ]
 urls.Source = "https://github.com/max-models/plasma-data"
