@@ -643,7 +643,7 @@ def _scan(
             # a copy, so that the output can be dropped
             arrays = {name: get(out).copy(deep=True) for name, get in getters}
         except _MISTAKES as error:
-            if hasattr(error, "add_note"):  # Python 3.11
+            if sys.version_info >= (3, 11):
                 error.add_note(f"in the results of {_describe_point(point)}")
             raise
         except Exception as error:  # noqa: BLE001 -- recorded as the failure of the point
@@ -735,10 +735,11 @@ def run_scan(
         `TypeError`), the scan stops; another error is recorded as that of the point.
     products : sequence of str or mapping of str to callable, optional
         Whole arrays to stack over the scan: names of products, the code's own or those of the
-        shared format, or functions of the output by the names of their results. Nothing is interpolated: where the runs have
-        different times the dimension is ``record`` and ``t`` has the times of each run, filled
-        with NaN after a shorter one, and a grid that differs is treated alike (``x_index``). A
-        product with other times than the one before keeps them as ``<name>_t``.
+        shared format, or functions of the output by the names of their results. Nothing is
+        interpolated: where the runs have different times the dimension is ``record`` and ``t``
+        has the times of each run, filled with NaN after a shorter one, and a grid that differs
+        is treated alike (``x_index``). A product with other times than the one before keeps
+        them as ``<name>_t``.
     folder : str or Path, optional
         Where the runs are kept, each in its own folder. A finished run of the same setup is
         read instead of made again. Default: in memory, without a trace.
