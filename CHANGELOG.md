@@ -19,6 +19,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   threads of one run, and a run that ends its process is the failure of its point alone.
 - `plasma_data.prepare_scan`: a folder with an input file for every point of a scan, for runs in a SLURM job array (`RunSet` of
   slurm-script-generator) that `collect_scan` reads. `ScanCode` has `write` for it.
+- `plasma_data.analysis.waves`: `growth_rate(mode=2)`, `frequency(mode=2)` and `amplitude(mode=2)` measure one Fourier mode of
+  a field in the output of any code, for `measure` and `products` of a scan or one run. The growth rate finds the time of its
+  fit itself, and is NaN where nothing grows.
 - `plasma_data.run_scan`: parameter scans with every code whose output is a `RunOutput`, one run after the other, as an
   `xarray.Dataset` over the parameters. A `ScanCode` describes the code; the scan is a `plasma_params.Scan` or a
   `ScanPoints.product` of lists. With a folder a stopped scan goes on, and `collect_scan` reads the runs that are there. A run
