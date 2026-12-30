@@ -163,7 +163,7 @@ class ScanCode:
         folder is empty but for ``point.json``, or ``None`` for a run in memory. With MPI every
         rank calls it; the output of rank 0 is read.
     open : callable
-        ``open(folder)`` returns the `RunOutput` of a run in its folder.
+        ``open(setup, folder)`` returns the `RunOutput` of a finished run of a setup.
     is_finished : callable
         ``is_finished(folder)`` tells whether the run in a folder came to its end.
     describe : callable
@@ -176,7 +176,7 @@ class ScanCode:
 
     name: str
     run: Callable[[Any, Path | None], RunOutput]
-    open: Callable[[Path], RunOutput]
+    open: Callable[[Any, Path], RunOutput]
     is_finished: Callable[[Path], bool]
     describe: Callable[[Any], Mapping[str, Any]]
     check: Callable[[Any], object] | None = None
@@ -266,6 +266,18 @@ def _on_root(action: Callable[[], Any], comm: Any) -> Any:
     if problem is not None:
         raise problem
     return result
+
+
+def _product(out: RunOutput, name: str) -> xr.DataArray:
+    """Return a product by the code's name or by the one of the shared format."""
+    own = list(out.keys())
+    if name in own:
+        return out.evaluate(name)
+    shared = out.dataset(samples=False)
+    if name in shared:
+        return shared[name]
+    names = sorted({*own, *map(str, shared.data_vars)})
+    raise KeyError(f"no product {name!r}; the run has {names}")
 
 
 # The folders ----------------------------------------------------------------------------#
@@ -619,18 +631,20 @@ def _scan(
         if progress is not None and _is_root(comm):
             progress(line)
 
-    def read(out: Any) -> tuple[Any, ...]:
+    def read(out: Any, point: Mapping[str, Any]) -> tuple[Any, ...]:
         """Return the results of an output, or its failure; a mistake is raised."""
         try:
             numbers = {} if measure is None else _numbers(measure(out), measure)
             getters = (
                 products.items()
                 if isinstance(products, Mapping)
-                else [(name, lambda o, n=name: o.evaluate(n)) for name in products]
+                else [(name, lambda o, n=name: _product(o, n)) for name in products]
             )
             # a copy, so that the output can be dropped
             arrays = {name: get(out).copy(deep=True) for name, get in getters}
-        except _MISTAKES:
+        except _MISTAKES as error:
+            if hasattr(error, "add_note"):  # Python 3.11
+                error.add_note(f"in the results of {_describe_point(point)}")
             raise
         except Exception as error:  # noqa: BLE001 -- recorded as the failure of the point
             return None, None, _Failure.of(error)
@@ -648,7 +662,10 @@ def _scan(
             assert place is not None
             path = place.path
             out, failure = _on_every_rank(
-                lambda path=path: code.open(path) if _is_root(comm) else None, comm
+                lambda setup=setup, path=path: (
+                    code.open(setup, path) if _is_root(comm) else None
+                ),
+                comm,
             )
         elif not runs:
             text = "not started" if status == "new" else status
@@ -663,7 +680,9 @@ def _scan(
             if place is not None:
                 _on_root(lambda place=place, f=failure: place.end(f), comm)
         if failure is None:
-            numbers, arrays, failure = _on_root(lambda out=out: read(out), comm)
+            numbers, arrays, failure = _on_root(
+                lambda out=out, point=points[number]: read(out, point), comm
+            )
             if failure is None:
                 results.add(number, numbers, arrays)
         if failure is not None:
@@ -715,8 +734,8 @@ def run_scan(
         raises what a mistake raises (`AttributeError`, `ImportError`, `KeyError`, `NameError`,
         `TypeError`), the scan stops; another error is recorded as that of the point.
     products : sequence of str or mapping of str to callable, optional
-        Whole arrays to stack over the scan: names for `RunOutput.evaluate`, or functions of the
-        output by the names of their results. Nothing is interpolated: where the runs have
+        Whole arrays to stack over the scan: names of products, the code's own or those of the
+        shared format, or functions of the output by the names of their results. Nothing is interpolated: where the runs have
         different times the dimension is ``record`` and ``t`` has the times of each run, filled
         with NaN after a shorter one, and a grid that differs is treated alike (``x_index``). A
         product with other times than the one before keeps them as ``<name>_t``.

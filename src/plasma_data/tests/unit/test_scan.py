@@ -37,6 +37,7 @@ class DecayOutput(RunOutput):
                 np.full((steps, cells), float(height)),
                 dims=("t", "x"),
                 coords={"t": t, "x": np.arange(cells) / cells},
+                attrs={"units": "V"},
             ),
         }
 
@@ -75,7 +76,9 @@ class Decay:
         methods = {
             "name": "plasma-data",
             "run": self.run,
-            "open": lambda f: DecayOutput(**json.loads((f / "out.json").read_text())),
+            "open": lambda setup, f: DecayOutput(
+                **json.loads((f / "out.json").read_text())
+            ),
             "is_finished": lambda f: (f / "out.json").exists(),
             "describe": lambda setup: self.base | setup,
         }
@@ -301,8 +304,10 @@ def test_a_mistake_in_measure_stops_the_scan(decay):
         (lambda out: {"failure": 1.0}, ValueError),
     ):
         decay.ran.clear()
-        with pytest.raises(error):
+        with pytest.raises(error) as raised:
             quiet(points, decay.code(), measure=measure)
+        if error is not ValueError and sys.version_info >= (3, 11):
+            assert raised.value.__notes__ == ["in the results of height=1.0"]
         assert len(decay.ran) == 1
 
 
@@ -350,6 +355,15 @@ def test_products_with_the_same_times_keep_them(decay):
     assert ds.signal.attrs == {"units": "V"}
     np.testing.assert_allclose(ds.end.sel(height=2.0), 2.0)
     assert "signal" in quiet(points, decay.code(), products="signal")
+
+
+def test_a_product_by_the_name_of_the_shared_format(decay, monkeypatch):
+    monkeypatch.setattr(DecayOutput, "format_names", {"profile": "potential"})
+    points = ScanPoints.product({"height": [1.0, 2.0]})
+    ds = quiet(points, decay.code(), products=["profile", "potential"])
+    np.testing.assert_array_equal(ds.potential, ds.profile)
+    with pytest.raises(KeyError, match="nothing.*potential.*profile"):
+        quiet(points, decay.code(), products=["nothing"])
 
 
 def test_products_with_other_times_are_not_interpolated(decay):
