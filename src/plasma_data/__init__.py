@@ -34,6 +34,8 @@
   reduced-diagnostics text files read as the output layout, with the units of its input file;
 - :mod:`plasma_data.analysis`: analyses of model output (instabilities, waves, rotating
   frames), imported by submodule;
+- :mod:`plasma_data.live`: the panel that a run draws in a terminal
+  (:class:`~plasma_data.live.LivePanel`), imported as a submodule;
 - :mod:`plasma_data.catalog`: a catalogue of simulation runs (records in git, files in a
   bucket read with rclone and a local mirror), imported as a submodule.
 """

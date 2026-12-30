@@ -56,6 +56,9 @@ datasets with fixed names, dims and units:
   that do not need the code that ran: the detection and naming of
   instabilities (with the `analysis` extra), the ion-acoustic dispersion
   relation, the dominant wave of E x B runs and rotating frames;
+- **a live panel** (`plasma_data.live`, with the `live` extra): how far a
+  run is, its speed, the time left and a curve of the field energy, drawn
+  in the terminal by any code that says how to read them;
 - **a run catalogue** (`plasma_data.catalog`, with the `catalog` extra):
   one JSON record per simulation run in git (parameters, code commits,
   files and checksums, key numbers), a Parquet table to search, and the
