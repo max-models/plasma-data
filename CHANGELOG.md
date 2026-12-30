@@ -13,6 +13,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.run_scan`: parameter scans with every code whose output is a `RunOutput`, one run after the other, as an
+  `xarray.Dataset` over the parameters. A `ScanCode` describes the code; the scan is a `plasma_params.Scan` or a
+  `ScanPoints.product` of lists. With a folder a stopped scan goes on, and `collect_scan` reads the runs that are there. A run
+  that fails is NaN with its error.
 - `plasma_data.live.LivePanel`: a panel in the terminal while a run goes, with its progress, speed, time left, markers,
   checks and a curve of the field energy. A code gives a function that returns a `State`. Needs the `live` extra.
 - `plasma_data.write_vtk`: gridded datasets as files for ParaView, VisIt and PyVista, without VTK as a dependency. It takes

@@ -9,6 +9,8 @@
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
+- :mod:`plasma_data.scan`: parameter scans with any of these codes, one run after the other,
+  as one Dataset over the parameters (:func:`~plasma_data.scan.run_scan`);
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
   flux coordinates or Struphy's logical unit cube (``max-models-mapped-grid-1.0``), with a
   builder, validator and netCDF files;
@@ -105,6 +107,7 @@ if TYPE_CHECKING:
     )
     from plasma_data.polarfeec import from_polarfeec, is_polarfeec
     from plasma_data.run_output import RunOutput
+    from plasma_data.scan import ScanCode, ScanPoints, collect_scan, run_scan
     from plasma_data.stream import OutputWriter
     from plasma_data.struphy import from_struphy, is_struphy, to_struphy
     from plasma_data.vtk import write_vtk
@@ -125,8 +128,11 @@ _MODULES = {
     "OutputWriter": "plasma_data.stream",
     "PROVENANCE": "plasma_data.output",
     "RunOutput": "plasma_data.run_output",
+    "ScanCode": "plasma_data.scan",
+    "ScanPoints": "plasma_data.scan",
     "Tolerance": "plasma_data.compression",
     "check": "plasma_data.output",
+    "collect_scan": "plasma_data.scan",
     "from_desc": "plasma_data.desc",
     "from_gvec": "plasma_data.gvec",
     "from_polarfeec": "plasma_data.polarfeec",
@@ -144,6 +150,7 @@ _MODULES = {
     "read_gempicx_particles": "plasma_data.gempicx",
     "read_gempicx_reduced": "plasma_data.gempicx",
     "read_gempicx_run": "plasma_data.gempicx",
+    "run_scan": "plasma_data.scan",
     "to_struphy": "plasma_data.struphy",
     "validate": "plasma_data.output",
     "validate_field_map": "plasma_data.field_map",
@@ -172,11 +179,14 @@ __all__ = [
     "MAPPED_SPATIAL",
     "Placement",
     "RunOutput",
+    "ScanCode",
+    "ScanPoints",
     "Tolerance",
     "beam_markers",
     "check",
     "check_beam_markers",
     "check_mapped_grid",
+    "collect_scan",
     "from_gvec",
     "from_polarfeec",
     "from_struphy",
@@ -200,6 +210,7 @@ __all__ = [
     "read_gempicx_reduced",
     "read_gempicx_run",
     "read_mapped_grid",
+    "run_scan",
     "state_mass",
     "to_struphy",
     "validate",
