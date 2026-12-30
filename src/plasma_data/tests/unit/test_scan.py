@@ -15,7 +15,15 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from plasma_data import RunOutput, ScanCode, ScanPoints, collect_scan, run_scan, scan
+from plasma_data import (
+    RunOutput,
+    ScanCode,
+    ScanPoints,
+    collect_scan,
+    prepare_scan,
+    run_scan,
+    scan,
+)
 
 OUTPUTS: weakref.WeakSet = weakref.WeakSet()
 
@@ -253,6 +261,128 @@ def test_a_setup_without_a_file_form_needs_no_folder(decay, tmp_path):
 
 
 # failures ---------------------------------------------------------------------------------
+
+
+def with_input(decay):
+    """Return the code with an input file, which refuses a height of 9."""
+
+    def write(setup, folder):
+        (folder / "in.json").write_text(json.dumps(decay.base | setup))
+        if setup["height"] == 9.0:
+            raise TypeError("no file form")
+
+    return decay.code(write=write)
+
+
+def test_a_prepared_scan_is_run_here_or_elsewhere(decay, tmp_path):
+    code, root = with_input(decay), tmp_path / "scan"
+    points = ScanPoints.product({"height": [1.0, 2.0, 3.0, 1.0]})
+    folders = prepare_scan(points, code, root)
+    assert [f.name.split("_")[0] for f in folders] == [
+        "height=1.0",
+        "height=2.0",
+        "height=3.0",
+    ]
+    assert sorted(root.iterdir()) == sorted(folders)
+    with pytest.raises(RuntimeError, match="not started"):
+        collect_scan(points, code, root, measure=first)
+    # another program runs one and starts another
+    (folders[0] / "in.json").rename(folders[0] / "out.json")
+    (folders[1] / "log").touch()
+    assert prepare_scan(points, code, root) == folders
+    assert (folders[1] / "log").exists()
+    ds = collect_scan(points, code, root, measure=first)
+    assert ds.failure.values.tolist() == ["", "not finished", "not started", ""]
+    with pytest.raises(RuntimeError, match="another program"):
+        quiet(points, code, measure=first, folder=root)
+    (folders[1] / "log").unlink()
+    ds = quiet(points, code, measure=first, folder=root)
+    assert ds["first"].values.tolist() == [1.0, 2.0, 3.0, 1.0]
+    assert [run["height"] for run in decay.ran] == [2.0, 3.0]
+
+
+def test_a_scan_without_files_is_refused_before_one_is_written(decay, tmp_path):
+    points = ScanPoints.product({"height": [1.0, 9.0]})
+    with pytest.raises(ValueError, match="no input file"):
+        prepare_scan(points, decay.code(), tmp_path / "scan")
+    with pytest.raises(ValueError, match="height=9.0: no file form"):
+        prepare_scan(points, with_input(decay), tmp_path / "scan")
+    assert not list((tmp_path / "scan").glob("*"))
+    (taken,) = prepare_scan(
+        ScanPoints.product({"height": [2.0]}), with_input(decay), tmp_path / "scan"
+    )
+    (taken / "point.json").write_text("{}")
+    points = ScanPoints.product({"height": [1.0, 2.0]})
+    with pytest.raises(FileExistsError):
+        prepare_scan(points, with_input(decay), tmp_path / "scan")
+    assert list((tmp_path / "scan").iterdir()) == [taken]
+
+
+#: sbatch that runs the tasks of the array at once, and sacct that tells how they ended
+SBATCH = """#!/bin/bash
+tasks=$(sed -n 's/^#SBATCH --array=\\([0-9,-]*\\).*/\\1/p' "$1" | tr ',' ' ')
+for range in $tasks; do for task in $(seq ${range%-*} ${range#*-}); do
+  SLURM_ARRAY_JOB_ID=7 SLURM_ARRAY_TASK_ID=$task bash "$1" \\
+    && state=COMPLETED || state=FAILED
+  echo "7_$task|$state" >> "$SLURM_LOG"
+done; done
+echo "Submitted batch job 7"
+"""
+COMMAND = """\
+import json, os
+settings = json.load(open("in.json"))
+if settings["height"] == 3.0 and not os.path.exists("tried"):
+    open("tried", "w").close()
+    raise SystemExit("broken node")
+json.dump(settings, open("out.json", "w"))
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs bash")
+def test_a_job_array_runs_a_scan_and_again_what_failed(decay, tmp_path, monkeypatch):
+    slurm = pytest.importorskip("slurm_script_generator")
+    if not hasattr(slurm, "RunSet"):
+        pytest.skip("the release of slurm-script-generator has no RunSet yet")
+    log, programs = tmp_path / "log", tmp_path / "bin"
+    programs.mkdir()
+    for name, text in (
+        ("sbatch", SBATCH),
+        ("sacct", '#!/bin/bash\ncat "$SLURM_LOG"\n'),
+        ("squeue", "#!/bin/bash\n"),
+    ):
+        (programs / name).write_text(text)
+        (programs / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("SLURM_LOG", str(log))
+    (tmp_path / "command.py").write_text(COMMAND)
+
+    code = with_input(decay)
+    points = ScanPoints.product({"height": [1.0, 3.0], "rate": [0.5, 1.0]})
+    script = slurm.SlurmScript(
+        nodes=1, custom_commands=[f"{sys.executable} {tmp_path / 'command.py'}"]
+    )
+
+    def submit():
+        folders = prepare_scan(points, code, tmp_path / "scan")
+        runs = slurm.RunSet(folders, script, is_finished=code.is_finished)
+        return runs.submit()
+
+    (tmp_path / "scan").mkdir()
+    done = prepare_scan(
+        ScanPoints.product({"height": [3.0], "rate": [1.0]}), code, tmp_path / "scan"
+    )
+    (done[0] / "tried").touch()  # so that only one of the four fails
+    assert submit() == 7
+    assert len(log.read_text().splitlines()) == 4
+    ds = collect_scan(points, code, tmp_path / "scan", measure=first)
+    assert ds.failure.values.tolist() == [["", ""], ["not finished", ""]]
+    np.testing.assert_allclose(ds["first"], [[1.0, 1.0], [np.nan, 3.0]])
+    assert submit() == 7
+    assert len(log.read_text().splitlines()) == 5
+    ds = collect_scan(points, code, tmp_path / "scan", measure=first)
+    assert (ds.failure == "").all()
+    assert submit() is None
+    assert not decay.ran
 
 
 def test_a_failed_run_is_nan_and_runs_again(decay, tmp_path):

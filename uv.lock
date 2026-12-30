@@ -3321,6 +3321,7 @@ dev = [
     { name = "pytest-xdist" },
     { name = "rich" },
     { name = "ruff" },
+    { name = "slurm-script-generator" },
     { name = "vtk" },
 ]
 docs = [
@@ -3342,6 +3343,7 @@ docs = [
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "rich" },
+    { name = "slurm-script-generator" },
 ]
 live = [
     { name = "rich" },
@@ -3365,6 +3367,7 @@ test = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "rich" },
+    { name = "slurm-script-generator" },
     { name = "vtk" },
 ]
 
@@ -3408,6 +3411,8 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scipy" },
     { name = "scope-profiler", git = "https://github.com/max-models/scope-profiler?branch=devel" },
+    { name = "slurm-script-generator", marker = "extra == 'docs'", git = "https://github.com/max-models/slurm-script-generator?branch=devel" },
+    { name = "slurm-script-generator", marker = "extra == 'test'", git = "https://github.com/max-models/slurm-script-generator?branch=devel" },
     { name = "vtk", marker = "extra == 'test'" },
     { name = "xarray" },
 ]
@@ -4847,6 +4852,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
+
+[[package]]
+name = "slurm-script-generator"
+version = "0.4.0"
+source = { git = "https://github.com/max-models/slurm-script-generator?branch=devel#5e893c4eb297041f9a93700841ced3b98c79e3a4" }
 
 [[package]]
 name = "soupsieve"

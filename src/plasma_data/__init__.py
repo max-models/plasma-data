@@ -107,7 +107,13 @@ if TYPE_CHECKING:
     )
     from plasma_data.polarfeec import from_polarfeec, is_polarfeec
     from plasma_data.run_output import RunOutput
-    from plasma_data.scan import ScanCode, ScanPoints, collect_scan, run_scan
+    from plasma_data.scan import (
+        ScanCode,
+        ScanPoints,
+        collect_scan,
+        prepare_scan,
+        run_scan,
+    )
     from plasma_data.stream import OutputWriter
     from plasma_data.struphy import from_struphy, is_struphy, to_struphy
     from plasma_data.vtk import write_vtk
@@ -133,6 +139,7 @@ _MODULES = {
     "Tolerance": "plasma_data.compression",
     "check": "plasma_data.output",
     "collect_scan": "plasma_data.scan",
+    "prepare_scan": "plasma_data.scan",
     "from_desc": "plasma_data.desc",
     "from_gvec": "plasma_data.gvec",
     "from_polarfeec": "plasma_data.polarfeec",
@@ -187,6 +194,7 @@ __all__ = [
     "check_beam_markers",
     "check_mapped_grid",
     "collect_scan",
+    "prepare_scan",
     "from_gvec",
     "from_polarfeec",
     "from_struphy",
