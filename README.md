@@ -33,6 +33,9 @@ datasets with fixed names, dims and units:
   with a builder, validator and netCDF files, and conversion of
   Struphy’s xarray products to and from the layout (`from_struphy`,
   `to_struphy`);
+- **ParaView files** (`plasma_data.write_vtk`): any of these grids, and
+  the patches of a refined mesh on a straight or a mapped domain,
+  written as VTK files without needing VTK;
 - **field maps** (`plasma_data.field_map`): external fields on a grid
   (magnet and coil maps, fields computed offline), read, written and
   interpolated multilinearly to any position;

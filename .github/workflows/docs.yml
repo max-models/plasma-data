@@ -34,6 +34,7 @@ jobs:
         examples/index.html
         examples/output-format/index.html
         examples/field-maps/index.html
+        examples/paraview-files/index.html
         examples/analyses/index.html
         example-scripts/index.html
         example-scripts/mirror-field-map/index.html
@@ -42,6 +43,7 @@ jobs:
         api/plasma_data/field_map/index.html
         api/plasma_data/analysis/instabilities/index.html
         examples/field-maps/field_maps.ipynb
+        examples/paraview-files/paraview_files.ipynb
         example-scripts/mirror-field-map/plot-1.png
 
   # The one check that a PR into devel requires: it fails unless every job above passed.
