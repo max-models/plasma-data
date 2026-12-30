@@ -113,7 +113,7 @@ def test_a_product_puts_every_value_at_its_place(decay):
             here = ds.sel(height=h, rate=r)
             assert (here.rate_found.item(), here.top.item()) == pytest.approx((r, h))
     assert ds.top.attrs == {"units": "V"}
-    assert (ds.error == "").all()
+    assert (ds.failure == "").all()
     assert ds.attrs["code"] == "plasma-data"
     assert decay.ran[1] == {"height": 1.0, "rate": 1.0}
 
@@ -166,7 +166,7 @@ def test_a_stopped_scan_goes_on(decay, tmp_path):
         collect_scan(points, decay.code(), tmp_path)
     ds = collect_scan(points, decay.code(), tmp_path, measure=first)
     np.testing.assert_allclose(ds["first"], [1.0, np.nan, np.nan])
-    assert ds.error.values.tolist() == ["", "not finished", "not started"]
+    assert ds.failure.values.tolist() == ["", "not finished", "not started"]
     assert len(decay.ran) == 2
 
     lines = []
@@ -261,9 +261,9 @@ def test_a_failed_run_is_nan_and_runs_again(decay, tmp_path):
     np.testing.assert_allclose(ds["first"], [1.0, np.nan, 3.0])
     assert ds.signal.isnull().any("t").values.tolist() == [False, True, False]
     text = "FloatingPointError: the field is nan"
-    assert ds.error.values.tolist() == ["", text, ""]
+    assert ds.failure.values.tolist() == ["", text, ""]
     ds = collect_scan(points, decay.code(), tmp_path, measure=first)
-    assert ds.error[1] == text
+    assert ds.failure[1] == text
     ds = quiet(points, decay.code(), measure=first, folder=tmp_path)
     np.testing.assert_allclose(ds["first"], [1.0, 2.0, 3.0])
     assert len(decay.ran) == 4
@@ -288,7 +288,7 @@ def test_what_measure_gives(decay):
     ds = quiet(points, decay.code(), measure=picky)
     np.testing.assert_array_equal(ds.top, [1.0, np.nan, np.nan])
     np.testing.assert_array_equal(ds.extra, [np.nan, np.nan, 1 + 2j])
-    assert ds.error.values.tolist() == ["", "ValueError: no growth", ""]
+    assert ds.failure.values.tolist() == ["", "ValueError: no growth", ""]
     assert "value" in quiet(points, decay.code(), measure=lambda out: 1)
 
 
@@ -298,7 +298,7 @@ def test_a_mistake_in_measure_stops_the_scan(decay):
         (lambda out: out.evaluate("signal"), TypeError),
         (lambda out: out.nothing, AttributeError),
         (lambda out: out.evaluate("nothing"), KeyError),
-        (lambda out: {"error": 1.0}, ValueError),
+        (lambda out: {"failure": 1.0}, ValueError),
     ):
         decay.ran.clear()
         with pytest.raises(error):
@@ -345,6 +345,7 @@ def test_products_with_the_same_times_keep_them(decay):
         },
     )
     assert ds.end.dims == ("height", "x")
+    assert "t" not in ds.end.coords  # the runs may end at other times
     assert ds.signal.dims == ("height", "t")
     assert ds.signal.attrs == {"units": "V"}
     np.testing.assert_allclose(ds.end.sel(height=2.0), 2.0)
@@ -360,17 +361,42 @@ def test_products_with_other_times_are_not_interpolated(decay):
     np.testing.assert_array_equal(ds.signal.isnull(), ds.t.isnull())
 
 
-def test_products_on_other_grids_are_refused(decay):
-    points = ScanPoints.product({"height": [1.0], "cells": [4, 8]})
+def test_products_on_other_grids_keep_them(decay):
+    points = ScanPoints.product({"height": [1.0, 2.0], "cells": [2, 4]})
+    ds = quiet(points, decay.code(), products=["profile"])
+    assert ds.profile.dims == ("height", "cells", "t", "x_index")
+    np.testing.assert_array_equal(
+        ds.x.sel(height=2.0, cells=2), [0, 0.5, np.nan, np.nan]
+    )
+    assert ds.profile.sel(cells=2).notnull().sum() == 2 * 3 * 2
+
+
+def profile(out):
+    return out.evaluate("profile")
+
+
+def test_products_recorded_at_other_times_in_one_run(decay):
+    points = ScanPoints.product({"height": [1.0, 2.0]})
+    ds = quiet(points, decay.code(), products={"signal": first_two, "profile": profile})
+    assert ds.signal.dims == ("height", "t")
+    assert ds.profile.dims == ("height", "profile_t", "x")
+    assert ds.profile_t.size == 3
+    assert not ds.profile.isnull().any() and not ds.signal.isnull().any()
+
+
+def test_products_that_are_not_alike_are_refused(decay):
+    def sometimes(out):
+        found = out.evaluate("profile")
+        return found if found.max() == 1.0 else found.mean("x")
+
+    points = ScanPoints.product({"height": [1.0, 2.0], "rate": [1.0]})
     with pytest.raises(
-        ValueError, match=r"4 and 8 values along 'x'.*cells \(4 and 8\)"
+        ValueError, match=r"the dimensions .* in height \(1.0 and 2.0\)"
     ):
-        quiet(points, decay.code(), products=["profile"])
-    points = ScanPoints.product({"cells": [4, 8]})
-    assert "first" in quiet(points, decay.code(), measure=first)
-    a = xr.DataArray([1.0, 2.0], dims="x", coords={"x": [0, 1]})
-    assert "other coordinates" in scan._other_grid(a, a.assign_coords(x=[0, 2]))
-    assert "the dimensions" in scan._other_grid(a, a.rename(x="y"))
+        quiet(points, decay.code(), products={"p": sometimes})
+    a = xr.DataArray([1.0, 2.0], dims="species", coords={"species": ["e", "i"]})
+    b = a.assign_coords(species=["e", "n"])
+    assert "other names along 'species'" in scan._unlike(a, b)
     with pytest.raises(ValueError, match=r"\['x'\] are dimensions of the product"):
         quiet(ScanPoints(({},), {"x": 1}, {}), decay.code(), products=["profile"])
 

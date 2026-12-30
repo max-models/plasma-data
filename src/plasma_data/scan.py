@@ -17,7 +17,7 @@ a run that failed. A point is run again unless its folder has a finished run of 
 a scan that was stopped goes on where it was, and a change of the base case runs all of it again.
 :func:`collect_scan` reads the folders without a run.
 
-**Failures.** A run that fails gives NaN and its error in the variable ``error``, and the scan goes
+**Failures.** A run that fails gives NaN and its error in the variable ``failure``, and the scan goes
 on. When every run fails the scan raises.
 """
 
@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 #: the file that describes a point in its folder
 POINT = "point.json"
 #: the variable with the errors of the runs
-ERROR = "error"
+FAILURE = "failure"
 #: what a mistake in ``measure`` raises: it would come back at every point
 _MISTAKES = (AttributeError, ImportError, KeyError, NameError, TypeError)
 #: how long a rank that failed waits for the others before it ends all of them [s]
@@ -410,17 +410,29 @@ def _numbers(measured: Any, measure: Callable[[RunOutput], Any]) -> dict[str, An
     return numbers
 
 
-def _other_grid(first: xr.DataArray, second: xr.DataArray) -> str | None:
-    """Return how the grids of two arrays differ, or ``None``. The times may differ."""
+def _same_axis(first: xr.DataArray, second: xr.DataArray, dim: Any) -> bool:
+    """Return whether two arrays have the same values along a dimension."""
+    return first.sizes[dim] == second.sizes[dim] and np.array_equal(
+        first[dim].values, second[dim].values
+    )
+
+
+def _agrees(ds: xr.Dataset, array: xr.DataArray, label: str) -> bool:
+    """Return whether a dimension or coordinate is new to the dataset or the same in both."""
+    if label in ds.coords and label in array.coords:
+        return ds[label].equals(array[label])
+    if label in ds.sizes and label in array.sizes:
+        return ds.sizes[label] == array.sizes[label]
+    return True
+
+
+def _unlike(first: xr.DataArray, second: xr.DataArray) -> str | None:
+    """Return why two arrays cannot be stacked, or ``None``."""
     if first.dims != second.dims:
         return f"the dimensions {first.dims} and {second.dims}"
     for dim in first.dims:
-        if dim == "t" and "t" in first.coords and "t" in second.coords:
-            continue
-        if first.sizes[dim] != second.sizes[dim]:
-            return f"{first.sizes[dim]} and {second.sizes[dim]} values along {dim!r}"
-        if not np.array_equal(first[dim].values, second[dim].values):
-            return f"other coordinates along {dim!r}"
+        if first[dim].dtype.kind not in "iuf" and not _same_axis(first, second, dim):
+            return f"other names along {dim!r}"
     return None
 
 
@@ -445,13 +457,13 @@ class _Results:
 
     def add(self, number: int, numbers: dict[str, Any], arrays: dict[str, Any]) -> None:
         """Add the results of a point, or raise for a product that does not fit the others."""
-        taken = {ERROR, *self._base.coords, *self._sizes}
+        taken = {FAILURE, *self._base.coords, *self._sizes}
         for name in [*numbers, *arrays]:
             if name in taken or (name in numbers and name in arrays):
                 raise ValueError(f"the result {name!r} has the name of something else")
         for first, others in self._arrays.items():
             for name, array in arrays.items():
-                problem = _other_grid(others[name], array)
+                problem = _unlike(others[name], array)
                 if problem:
                     changed = [
                         f"{key} ({_text(self._points[first][key])} and {_text(value)})"
@@ -460,8 +472,7 @@ class _Results:
                     ]
                     raise ValueError(
                         f"the product {name!r} has {problem} at two points that differ in "
-                        f"{', '.join(changed)}: only products on the same grid can be "
-                        "stacked, use measure for the others"
+                        f"{', '.join(changed)}, so it cannot be stacked"
                     )
             break
         for name, array in arrays.items():
@@ -481,34 +492,40 @@ class _Results:
         dtype = np.result_type(dtype, np.float32) if dtype.kind != "c" else dtype
         return np.full((*self._shape, *rest), np.nan, dtype=dtype)
 
-    def _stacked(self, name: str) -> xr.Dataset:
+    def _stacked(self, name: str) -> xr.DataArray:
         """Return a product over the scan and its own dimensions."""
         arrays = {n: arrays[name] for n, arrays in self._arrays.items()}
         first = next(iter(arrays.values()))
-        dims, rest = list(first.dims), list(first.shape)
-        coords = {k: v for k, v in first.coords.items() if set(v.dims) <= set(dims)}
-        scan_dims = tuple(self._sizes)
-        if "t" in dims and not all(
-            np.array_equal(a.t.values, first.t.values) for a in arrays.values()
-        ):
-            # each run keeps its own times: a number of the record, and the times of each point
-            at = dims.index("t")
-            dims[at], rest[at] = "record", max(a.sizes["t"] for a in arrays.values())
-            coords = {k: v for k, v in coords.items() if "t" not in v.dims}
-            times = self._filled((rest[at],), np.dtype(float))
+        sizes = [max(a.sizes[dim] for a in arrays.values()) for dim in first.dims]
+        dims, scan_dims, coords = [], tuple(self._sizes), {}
+        for dim, size in zip(first.dims, sizes, strict=True):
+            if all(_same_axis(first, array, dim) for array in arrays.values()):
+                dims.append(dim)
+                continue
+            # each run keeps its own values, over their number
+            dims.append("record" if dim == "t" else f"{dim}_index")
+            own = self._filled((size,), np.dtype(float))
             for number, array in arrays.items():
-                times[self._places[number]][: array.sizes["t"]] = array.t.values
-            coords["t"] = ((*scan_dims, "record"), times, first.t.attrs)
+                own[self._places[number]][: array.sizes[dim]] = array[dim].values
+            coords[dim] = ((*scan_dims, dims[-1]), own, first[dim].attrs)
+        coords |= {
+            label: values
+            for label, values in first.coords.items()
+            if values.dims
+            and set(values.dims) <= set(dims)
+            and all(
+                label in a.coords and values.equals(a[label]) for a in arrays.values()
+            )
+        }
         values = self._filled(
-            tuple(rest), np.result_type(*(a.dtype for a in arrays.values()))
+            tuple(sizes), np.result_type(*(a.dtype for a in arrays.values()))
         )
         for number, array in arrays.items():
             part = values[self._places[number]]
             part[tuple(slice(n) for n in array.shape)] = array.values
-        stacked = xr.DataArray(
+        return xr.DataArray(
             values, dims=(*scan_dims, *dims), coords=coords, attrs=first.attrs
         )
-        return stacked.to_dataset(name=name)
 
     def dataset(self) -> xr.Dataset:
         """Return the Dataset over the scan.
@@ -535,12 +552,19 @@ class _Results:
                 values[self._places[number]] = value
             ds[name] = (tuple(self._sizes), values, next(iter(found.values()))[1])
         for name in next(iter(self._arrays.values())):
-            ds = ds.merge(self._stacked(name), combine_attrs="override")
+            stacked = self._stacked(name)
+            # an assignment would fill the array up to the labels of the products before it
+            others = {
+                label: f"{name}_{label}"
+                for label in {*stacked.dims, *stacked.coords} - {*self._sizes}
+                if not _agrees(ds, stacked, str(label))
+            }
+            ds[name] = stacked.rename(others)
         errors = np.full(self._shape, "", dtype=object)
         for number, failure in self._failures.items():
             errors[self._places[number]] = failure.error
-        ds[ERROR] = (tuple(self._sizes), errors.astype(str))
-        ds[ERROR].attrs["long_name"] = "why a point has no result"
+        ds[FAILURE] = (tuple(self._sizes), errors.astype(str))
+        ds[FAILURE].attrs["long_name"] = "why a point has no result"
         return ds
 
 
@@ -692,8 +716,10 @@ def run_scan(
         `TypeError`), the scan stops; another error is recorded as that of the point.
     products : sequence of str or mapping of str to callable, optional
         Whole arrays to stack over the scan: names for `RunOutput.evaluate`, or functions of the
-        output by the names of their results. The grid has to be the same at every point. Runs
-        with different times get the dimension ``record``, and ``t`` has the times of each run.
+        output by the names of their results. Nothing is interpolated: where the runs have
+        different times the dimension is ``record`` and ``t`` has the times of each run, filled
+        with NaN after a shorter one, and a grid that differs is treated alike (``x_index``). A
+        product with other times than the one before keeps them as ``<name>_t``.
     folder : str or Path, optional
         Where the runs are kept, each in its own folder. A finished run of the same setup is
         read instead of made again. Default: in memory, without a trace.
@@ -705,14 +731,14 @@ def run_scan(
     Returns
     -------
     xarray.Dataset
-        The results over the scanned parameters, NaN where a run failed, and ``error``, the
+        The results over the scanned parameters, NaN where a run failed, and ``failure``, the
         reason there.
 
     Raises
     ------
     ValueError
-        If there is nothing to measure, the code cannot run a point, or a product has different
-        grids.
+        If there is nothing to measure, the code cannot run a point, or a product has other
+        dimensions at two points.
     FileExistsError
         If the folder of a point has something else in it.
     RuntimeError
@@ -756,7 +782,7 @@ def collect_scan(
     Returns
     -------
     xarray.Dataset
-        As from :func:`run_scan`; ``error`` tells which points are not started or not finished.
+        As from :func:`run_scan`; ``failure`` tells which points are not started or not finished.
 
     Raises
     ------
