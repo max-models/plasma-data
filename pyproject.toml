@@ -60,6 +60,8 @@ optional-dependencies.docs = [
   "pandas",
   # the docs figures: interactive Plotly web figures in the site's colours
   "plasma-plots[web]>=0.2.5",
+  # the job array of the "Parameter scans" example
+  "slurm-script-generator",
   # the "Run catalogue" example
   "plasma-data[catalog]",
   # the "Compression" example
@@ -76,6 +78,8 @@ optional-dependencies.test = [
   "pytest",
   "pytest-cov",
   "pytest-xdist",
+  # the tests of plasma_data.scan submit a scan with its RunSet
+  "slurm-script-generator",
   # the tests of plasma_data.vtk read the files with VTK
   "vtk",
   "plasma-data[analysis,catalog,compression,live,openpmd]",
@@ -130,3 +134,4 @@ report.show_missing = true
 methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
 plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
 scope-profiler = { git = "https://github.com/max-models/scope-profiler", branch = "devel" }
+slurm-script-generator = { git = "https://github.com/max-models/slurm-script-generator", branch = "devel" }

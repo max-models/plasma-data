@@ -15,7 +15,8 @@ The scan can also be a ``plasma_params.Scan``, or any sequence of setups with it
 code and ``point.json``: the setup, the scanned values, the versions of the code and the error of
 a run that failed. A point is run again unless its folder has a finished run of the same setup, so
 a scan that was stopped goes on where it was, and a change of the base case runs all of it again.
-:func:`collect_scan` reads the folders without a run.
+:func:`collect_scan` reads the folders without a run, and :func:`prepare_scan` writes them
+for runs made elsewhere, such as in a SLURM job array.
 
 **Failures.** A run that fails gives NaN and its error in the variable ``failure``, and the scan goes
 on. When every run fails the scan raises.
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
 else:
     xr = lazy_module("xarray")
 
-__all__ = ["ScanCode", "ScanPoints", "collect_scan", "run_scan"]
+__all__ = ["ScanCode", "ScanPoints", "collect_scan", "prepare_scan", "run_scan"]
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,9 @@ class ScanCode:
     check : callable, optional
         ``check(setup)`` raises for a setup that the code cannot run. All points are checked
         before the first run. Default: no check.
+    write : callable, optional
+        ``write(setup, folder)`` writes the input file with which the code's own command makes
+        the run in this folder, for :func:`prepare_scan`. Default: the code has none.
     """
 
     name: str
@@ -180,6 +184,7 @@ class ScanCode:
     is_finished: Callable[[Path], bool]
     describe: Callable[[Any], Mapping[str, Any]]
     check: Callable[[Any], object] | None = None
+    write: Callable[[Any, Path], object] | None = None
 
 
 def _describe_point(point: Mapping[str, Any]) -> str:
@@ -305,6 +310,11 @@ def _is_alive(pid: Any) -> bool:
     return True
 
 
+def _names(folder: Path) -> list[str]:
+    """Return the names of what is in the folder of a point besides ``point.json``."""
+    return sorted(path.name for path in folder.iterdir() if path.name != POINT)
+
+
 class _PointFolder:
     """The folder of one point. Only rank 0 uses its methods."""
 
@@ -358,16 +368,16 @@ class _PointFolder:
             )
         return record
 
-    def _write(self, **state: Any) -> None:
+    def _write(self, folder: Path, **state: Any) -> None:
         """Write ``point.json``; the old one is there until the new one is complete."""
         record = json.loads(self._setup) | {
             "parameters": {name: _text(value) for name, value in self._point.items()},
             "versions": self._versions,
             **state,
         }
-        part = self.path / f"{POINT}.part"
+        part = folder / f"{POINT}.part"
         part.write_text(json.dumps(record, indent=1))
-        part.replace(self.path / POINT)
+        part.replace(folder / POINT)
 
     def status(self) -> str:
         """Return ``finished``, ``old`` (finished by another version), ``new`` or the state."""
@@ -377,11 +387,41 @@ class _PointFolder:
         if self._code.is_finished(self.path):
             same = record.get("versions") == json.loads(json.dumps(self._versions))
             return "finished" if same else "old"
+        if record.get("prepared") == _names(self.path):
+            return "not started"
         return str(record.get("error") or "not finished")
+
+    def _draft(self) -> Path:
+        return self.path.with_name(f".{self.path.name}.part")
+
+    def draft(self, setup: Any) -> bool:
+        """Write the input file of the run aside; False for a point that has a folder."""
+        if self._read() is not None:
+            return False
+        assert self._code.write is not None
+        self.drop()
+        draft = self._draft()
+        draft.mkdir(parents=True)
+        self._code.write(setup, draft)
+        self._write(draft, prepared=_names(draft))
+        return True
+
+    def drop(self) -> None:
+        """Remove a draft."""
+        shutil.rmtree(self._draft(), ignore_errors=True)
+
+    def publish(self) -> None:
+        """Give a draft its name."""
+        self._draft().replace(self.path)
 
     def begin(self) -> None:
         """Make the folder for a run, without what an earlier one left in it."""
         record = self._read() or {}
+        if "prepared" in record and record["prepared"] != _names(self.path):
+            raise RuntimeError(
+                f"{self.path} was prepared for another program, which has started there: "
+                "collect the scan, or remove the folder to make the run here"
+            )
         running = record.get("running") or {}
         pid = running.get("pid")
         if running.get("host") == socket.gethostname() and pid != os.getpid():
@@ -393,12 +433,15 @@ class _PointFolder:
         if self.path.exists():
             shutil.rmtree(self.path)
         self.path.mkdir(parents=True)
-        self._write(running={"host": socket.gethostname(), "pid": os.getpid()})
+        self._write(
+            self.path, running={"host": socket.gethostname(), "pid": os.getpid()}
+        )
 
     def end(self, failure: _Failure | None) -> None:
         """Note that the run is over, and how it failed."""
         self._write(
-            **({"error": failure.error, "traceback": failure.trace} if failure else {})
+            self.path,
+            **({"error": failure.error, "traceback": failure.trace} if failure else {}),
         )
 
 
@@ -586,6 +629,34 @@ class _Results:
 Products = Sequence[str] | Mapping[str, Callable[[Any], "xr.DataArray"]]
 
 
+def _check(
+    code: ScanCode, setups: Sequence[Any], points: Sequence[Mapping[str, Any]]
+) -> None:
+    """Raise for the first point that the code cannot run."""
+    if code.check is None:
+        return
+    for setup, point in zip(setups, points, strict=True):
+        try:
+            code.check(setup)
+        except Exception as error:
+            raise ValueError(
+                f"{code.name} cannot run {_describe_point(point)}: {error}"
+            ) from error
+
+
+def _folders(
+    code: ScanCode,
+    setups: Sequence[Any],
+    points: Sequence[Mapping[str, Any]],
+    root: Path,
+    versions: Mapping[str, Any],
+) -> list[_PointFolder]:
+    return [
+        _PointFolder(root, code, setup, point, versions)
+        for setup, point in zip(setups, points, strict=True)
+    ]
+
+
 def _scan(
     scan: ScanLike,
     code: ScanCode,
@@ -606,22 +677,12 @@ def _scan(
         )
     setups, points = list(scan), scan.points
     results = _Results(scan)
-    if code.check is not None and runs:
-        for setup, point in zip(setups, points, strict=True):
-            try:
-                code.check(setup)
-            except Exception as error:
-                raise ValueError(
-                    f"{code.name} cannot run {_describe_point(point)}: {error}"
-                ) from error
+    if runs:
+        _check(code, setups, points)
     versions = code_versions([code.name])
-    folders: list[_PointFolder] | None = None
+    folders = None
     if folder is not None:
-        root = Path(folder)
-        folders = [
-            _PointFolder(root, code, setup, point, versions)
-            for setup, point in zip(setups, points, strict=True)
-        ]
+        folders = _folders(code, setups, points, Path(folder), versions)
 
     def say(number: int, text: str) -> None:
         line = (
@@ -819,3 +880,59 @@ def collect_scan(
         progress=None,
         runs=False,
     )
+
+
+def prepare_scan(scan: ScanLike, code: ScanCode, folder: str | Path) -> list[Path]:
+    """Write a folder with an input file for every point, for runs outside of this process.
+
+    The code's own command makes the runs, for example as a SLURM job array with ``RunSet`` of
+    slurm-script-generator; :func:`collect_scan` reads them. A point that has a folder keeps it
+    as it is, so a second call adds only new points.
+
+    Parameters
+    ----------
+    scan : plasma_params.Scan or ScanPoints
+        The setups with the scanned values.
+    code : ScanCode
+        The code, with ``write``.
+    folder : str or Path
+        Where the folders go.
+
+    Returns
+    -------
+    list of Path
+        The folders of the points, in the order of the scan.
+
+    Raises
+    ------
+    ValueError
+        If the code cannot run a point or has no input file for it. Nothing is written then.
+    FileExistsError
+        If the folder of a point has something else in it.
+    """
+    setups, points = list(scan), scan.points
+    if code.write is None:
+        raise ValueError(f"{code.name} has no input file for the points of this scan")
+    _check(code, setups, points)
+    versions = code_versions([code.name])
+    places = _folders(code, setups, points, Path(folder), versions)
+    drafts: dict[Path, _PointFolder] = {}  # two equal points are one run
+    try:
+        for place, setup, point in zip(places, setups, points, strict=True):
+            try:
+                if place.draft(setup):
+                    drafts[place.path] = place
+            except FileExistsError:
+                raise
+            except Exception as error:
+                place.drop()
+                raise ValueError(
+                    f"no input file for {_describe_point(point)}: {error}"
+                ) from error
+    except Exception:
+        for place in drafts.values():
+            place.drop()
+        raise
+    for place in drafts.values():
+        place.publish()
+    return list(dict.fromkeys(place.path for place in places))
