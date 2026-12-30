@@ -639,9 +639,7 @@ def _scan(
             if place is not None:
                 _on_root(lambda place=place, f=failure: place.end(f), comm)
         if failure is None:
-            numbers, arrays, failure = _on_root(
-                lambda out=cast("RunOutput", out): read(out), comm
-            )
+            numbers, arrays, failure = _on_root(lambda out=out: read(out), comm)
             if failure is None:
                 results.add(number, numbers, arrays)
         if failure is not None:
