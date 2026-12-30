@@ -18,7 +18,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ScanPoints.product` of lists. With a folder a stopped scan goes on, and `collect_scan` reads the runs that are there. A run
   that fails is NaN with its error.
 - `plasma_data.live.LivePanel`: a panel in the terminal while a run goes, with its progress, speed, time left, markers,
-  checks and a curve of the field energy. A code gives a function that returns a `State`. Needs the `live` extra.
+  checks and a curve of the field energy. A code gives a function that returns a `State`. Needs the `live` extra. `LiveView` is the same without the
+  terminal, for a view somewhere else, such as a card in a notebook.
 - `plasma_data.write_vtk`: gridded datasets as files for ParaView, VisIt and PyVista, without VTK as a dependency. It takes
   the mapped-grid layout, the output format and the patches of a refined mesh of patchwork (`mesh.to_xarray(patch=...)`), on
   straight and mapped domains, at one time or several. Coarse cells below a finer patch are hidden, and angles around a whole

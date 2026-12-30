@@ -15,6 +15,9 @@ only as often as someone can read it::
 With MPI only one rank has a panel, and ``read`` calls nothing that waits for the others. Where
 :func:`can_draw` is false (a pipe, the log of a job), write lines instead. Needs the ``live``
 extra (rich).
+
+:class:`LiveView` is the part without the terminal: a subclass draws somewhere else, as the card
+of picnic does in a notebook.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from rich.console import Console, Group
@@ -38,10 +41,24 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-__all__ = ["Check", "LivePanel", "State", "can_draw", "count", "curve", "duration"]
+if TYPE_CHECKING:
+    from typing_extensions import Self
+
+__all__ = [
+    "Check",
+    "LivePanel",
+    "LiveView",
+    "State",
+    "can_draw",
+    "count",
+    "curve",
+    "duration",
+]
 
 #: the wall time between two drawings [s]
 INTERVAL = 0.5
+#: the largest share of the run's time that goes into the drawings
+SHARE = 0.01
 #: the wall time between two readings, each a point of the energy curve [s]
 POINTS = 0.1
 #: the wall time the speed is averaged over [s]
@@ -180,11 +197,148 @@ def _seconds(value: float) -> str:
     return f"{value / 10.0**power:.3g} {_PREFIXES[power]}s"
 
 
-class LivePanel:
+class LiveView:
+    """Follow a run from its steps, as a context manager; a subclass draws it.
+
+    The subclass has ``_open`` (the first drawing), ``_draw`` (the next ones, in its place) and
+    ``_close``, which leaves the last one. They find the last state in ``state``, and what the
+    run is doing in ``status``: "running", "finished", ``unfinished`` or, after an error or
+    Ctrl-C, "stopped".
+
+    Parameters
+    ----------
+    read : callable
+        Returns the :class:`State` of the run now. It is called about ten times a second.
+    unfinished : str, optional
+        The status of a run that was left before its end, without an error.
+    """
+
+    def __init__(
+        self, read: Callable[[], State], *, unfinished: str = "stopped"
+    ) -> None:
+        self._read = read
+        self._unfinished = unfinished
+        self._shown = False
+        self._start = self._drawn = self._seen = self._cost = 0.0
+        #: wall time and state at the start, and of the last drawings
+        self._first = (0.0, State(0, 0.0))
+        self._samples: deque[tuple[float, State]] = deque([self._first])
+        self.status = "running"
+
+    # For the subclasses -----------------------------------------------------#
+
+    def _open(self) -> None:
+        """Make the first drawing."""
+        raise NotImplementedError
+
+    def _draw(self) -> None:
+        """Draw the state now in the place of the last drawing."""
+        raise NotImplementedError
+
+    def _close(self) -> None:
+        """Leave the last drawing."""
+
+    def _see(self, state: State) -> None:
+        """Take note of a state that was read, also of those that are not drawn."""
+
+    # Readings ---------------------------------------------------------------#
+
+    @property
+    def state(self) -> State:
+        """The state of the last drawing."""
+        return self._samples[-1][1]
+
+    @property
+    def elapsed(self) -> float:
+        """The wall time from the start to the last drawing [s]."""
+        return self._samples[-1][0] - self._start
+
+    def speed(self) -> tuple[float, float]:
+        """Return the steps and the simulated seconds per second of wall time.
+
+        They are those of the last seconds, and at the end those of the whole run.
+        """
+        (wall, first), (wall1, last) = self._samples[0], self._samples[-1]
+        passed = wall1 - wall
+        if passed <= 0.0:
+            return 0.0, 0.0
+        steps = (last.iteration - first.iteration) / passed
+        return steps, (last.time - first.time) / passed
+
+    def left(self) -> str:
+        """Return the time left, e.g. ``2m05s left``; empty if it is not known."""
+        state, rate = self.state, self.speed()[1]
+        if self.status != "running" or not state.end or rate <= 0.0:
+            return ""
+        return f"{duration((state.end - state.time) / rate)} left"
+
+    def _sample(self, now: float, state: State) -> None:
+        self._samples.append((now, state))
+        while len(self._samples) > 2 and now - self._samples[1][0] > WINDOW:
+            self._samples.popleft()
+
+    # The run ----------------------------------------------------------------#
+
+    def update(self) -> None:
+        """Draw again if it is time; call it after every step."""
+        now = time.monotonic()
+        if not self._shown or now - self._seen < POINTS:
+            return
+        state = self._read()
+        self._see(state)
+        self._seen = now
+        # a drawing that takes long is made less often
+        if now - self._drawn < max(INTERVAL, self._cost / SHARE):
+            return
+        self._sample(now, state)
+        self._draw()
+        self._drawn = time.monotonic()
+        self._cost = self._drawn - now
+
+    def __enter__(self) -> Self:
+        """Show the state before the run."""
+        self.status = "running"
+        state = self._read()
+        self._start = self._drawn = time.monotonic()
+        self._first = (self._start, state)
+        self._samples = deque([self._first])
+        self._see(state)
+        self._open()
+        self._shown = True
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        """Leave the last state."""
+        if not self._shown:
+            return
+        self._shown = False
+        try:
+            state = self._read()
+            reached = state.finished
+            if reached is None:
+                # the time is a sum of steps and may miss the end by a rounding
+                reached = state.share is None or state.share > 1.0 - 1e-9
+            done = "finished" if reached else self._unfinished
+            self.status = done if kind is None else "stopped"
+            self._see(state)
+            # the speed of the whole run
+            self._samples = deque([self._first])
+            self._sample(time.monotonic(), state)
+            self._draw()
+        finally:
+            self._close()
+
+
+class LivePanel(LiveView):
     """Draw a panel below what a run prints, as a context manager.
 
     The last panel stays in the terminal, also after an error or Ctrl-C. It says "finished" when
-    the run has reached its end (or has none) and "stopped" otherwise.
+    the run has reached its end (or has none).
 
     Parameters
     ----------
@@ -197,6 +351,8 @@ class LivePanel:
         What is printed goes there without it.
     console : rich.console.Console, optional
         Where to draw; the standard output by default.
+    unfinished : str, optional
+        The word for a run that was left before its end, without an error.
     """
 
     def __init__(
@@ -206,39 +362,20 @@ class LivePanel:
         *,
         logger: str | None = None,
         console: Console | None = None,
+        unfinished: str = "stopped",
     ) -> None:
-        self._read = read
+        super().__init__(read, unfinished=unfinished)
         self._title = title
         self._logger = logger
         self._console = Console() if console is None else console
         self._live: Live | None = None
-        self._status = "running"
-        self._start = self._drawn = self._pointed = 0.0
-        #: wall time and state at the start, and of the last drawings
-        self._first = (0.0, State(0, 0.0))
-        self._samples: deque[tuple[float, State]] = deque()
         #: the field energy at the readings, thinned to fit
         self._energy: list[float] = []
         self._handlers: list[tuple[logging.StreamHandler, Any]] = []
 
-    # Readings ---------------------------------------------------------------#
-
-    def _speed(self) -> tuple[float, float]:
-        """Return the steps and the simulated seconds per second of wall time."""
-        (wall, first), (wall1, last) = self._samples[0], self._samples[-1]
-        passed = wall1 - wall
-        if passed <= 0.0:
-            return 0.0, 0.0
-        steps = (last.iteration - first.iteration) / passed
-        return steps, (last.time - first.time) / passed
-
-    def _sample(self, now: float, state: State) -> None:
-        self._samples.append((now, state))
-        while len(self._samples) > 2 and now - self._samples[1][0] > WINDOW:
-            self._samples.popleft()
-
-    def _point(self, energy: float | None) -> None:
+    def _see(self, state: State) -> None:
         """Add the field energy to the curve if it is a new one."""
+        energy = state.field_energy
         if energy is None or (self._energy and self._energy[-1] == energy):
             return
         self._energy.append(energy)
@@ -247,15 +384,14 @@ class LivePanel:
 
     # Lines ------------------------------------------------------------------#
 
-    def _progress(self, state: State, elapsed: float, rate: float) -> list[Any]:
+    def _progress(self) -> list[Any]:
         """Return the bar, the share and the time left, or the time taken at the end."""
-        share = state.share
-        if share is None or state.end is None:
+        share = self.state.share
+        if share is None:
             return []
-        text = duration(elapsed)
-        if self._status == "running":
-            left = (state.end - state.time) / rate if rate > 0.0 else None
-            text = "" if left is None else f"{duration(left)} left"
+        text = self.left()
+        if not text and self.status != "running":
+            text = duration(self.elapsed)
         row = Table.grid(expand=True, padding=(0, 2, 0, 0))
         row.add_column(ratio=1)
         row.add_column(justify="right")
@@ -267,8 +403,7 @@ class LivePanel:
 
     def render(self) -> Panel:
         """Return the panel of the last state that was read."""
-        now, state = self._samples[-1]
-        steps, rate = self._speed()
+        state, (steps, _) = self.state, self.speed()
         at = f"t = {_seconds(state.time)}"
         if state.end:
             at += f" of {_seconds(state.end)}"
@@ -279,7 +414,7 @@ class LivePanel:
             texts.append(f"{count(state.markers)} markers")
             if steps > 0.0:
                 texts.append(f"{count(state.markers * steps)} markers/s")
-        lines = self._progress(state, now - self._start, rate)
+        lines = self._progress()
         lines.append(Text("   ".join(texts)))
         checks = Text("   ").join(
             Text.assemble(
@@ -293,10 +428,10 @@ class LivePanel:
         energy = curve(self._energy[:: 1 + len(self._energy) // CURVE])
         if energy:
             lines.append(Text.assemble("field energy  ", (energy, "magenta")))
-        colour = {"running": "cyan", "finished": "green"}.get(self._status, "yellow")
+        colour = {"running": "cyan", "finished": "green"}.get(self.status, "yellow")
         return Panel(
             Group(*lines),
-            title=Text.assemble((self._title, "bold"), f" · {self._status}"),
+            title=Text.assemble((self._title, "bold"), f" · {self.status}"),
             title_align="left",
             border_style=colour,
             width=min(100, self._console.width),
@@ -304,27 +439,8 @@ class LivePanel:
 
     # Drawing ----------------------------------------------------------------#
 
-    def update(self) -> None:
-        """Draw the panel again if :data:`INTERVAL` has passed; call it after every step."""
-        now = time.monotonic()
-        if self._live is None or now - self._pointed < POINTS:
-            return
-        state = self._read()
-        self._point(state.field_energy)
-        self._pointed = now
-        if now - self._drawn < INTERVAL:
-            return
-        self._sample(now, state)
-        self._live.update(self.render(), refresh=True)
-        self._drawn = time.monotonic()
-
-    def __enter__(self) -> LivePanel:
+    def _open(self) -> None:
         """Show the panel and send the log lines above it."""
-        state = self._read()
-        self._start = self._drawn = time.monotonic()
-        self._first = (self._start, state)
-        self._samples.append(self._first)
-        self._point(state.field_energy)
         stdout, stderr = sys.stdout, sys.stderr
         # drawn by the steps alone: no thread reads the run while it changes
         self._live = Live(self.render(), console=self._console, auto_refresh=False)
@@ -337,31 +453,16 @@ class LivePanel:
             ):
                 self._handlers.append((handler, stream))
                 handler.setStream(sys.stdout if stream is stdout else sys.stderr)
-        return self
 
-    def __exit__(
-        self,
-        kind: type[BaseException] | None,
-        error: BaseException | None,
-        trace: TracebackType | None,
-    ) -> None:
-        """Leave the last panel in the terminal, and the log as it was."""
-        if self._live is None:
-            return
-        try:
-            state = self._read()
-            reached = state.finished
-            if reached is None:
-                # the time is a sum of steps and may miss the end by a rounding
-                reached = state.share is None or state.share > 1.0 - 1e-9
-            self._status = "finished" if kind is None and reached else "stopped"
-            self._point(state.field_energy)
-            # the speed of the whole run
-            self._samples = deque([self._first])
-            self._sample(time.monotonic(), state)
+    def _draw(self) -> None:
+        if self._live is not None:
             self._live.update(self.render(), refresh=True)
-        finally:
-            for handler, stream in self._handlers:
-                handler.setStream(stream)
+
+    def _close(self) -> None:
+        """Leave the last panel in the terminal, and the log as it was."""
+        for handler, stream in self._handlers:
+            handler.setStream(stream)
+        self._handlers = []
+        if self._live is not None:
             self._live.stop()
             self._live = None
