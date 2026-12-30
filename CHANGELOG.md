@@ -7,12 +7,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The lines and folder names of a scan show one value for each dimension, not every parameter of a zip. A product with the name of a
+  scanned parameter is refused before the first run, and points with the same setup are one run with a folder.
 - `import plasma_data` loads its modules on first use, and `FieldMap` SciPy at the first interpolation.
 - CI: a pull request into `devel` runs the tests not marked `slow` on Python 3.13, and only the notebooks it changes. All of
   them run every night on `devel` and on pull requests into `main`. A failure of the nightly run opens an issue.
 
 ### Added
 
+- `run_scan(..., workers=4)`: several points of a scan at the same time, each in a process of its own. The workers share the
+  threads of one run, and a run that ends its process is the failure of its point alone.
 - `plasma_data.prepare_scan`: a folder with an input file for every point of a scan, for runs in a SLURM job array (`RunSet` of
   slurm-script-generator) that `collect_scan` reads. `ScanCode` has `write` for it.
 - `plasma_data.run_scan`: parameter scans with every code whose output is a `RunOutput`, one run after the other, as an
