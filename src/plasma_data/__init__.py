@@ -9,7 +9,7 @@
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code;
-- :mod:`plasma_data.scan`: parameter scans with any of these codes, one run after the other,
+- :mod:`plasma_data.scan`: parameter scans with any of these codes, one run at a time or several,
   as one Dataset over the parameters (:func:`~plasma_data.scan.run_scan`);
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
   flux coordinates or Struphy's logical unit cube (``max-models-mapped-grid-1.0``), with a

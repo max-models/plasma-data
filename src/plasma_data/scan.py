@@ -1,4 +1,4 @@
-"""Parameter scans: one run after the other, collected as one ``xarray.Dataset``.
+"""Parameter scans: a run for each point, collected as one ``xarray.Dataset``.
 
 :func:`run_scan` makes a run for each point of a scan and returns what `measure` found in it, with
 the scanned parameters as the dimensions. A code whose output is a
@@ -17,6 +17,9 @@ a run that failed. A point is run again unless its folder has a finished run of 
 a scan that was stopped goes on where it was, and a change of the base case runs all of it again.
 :func:`collect_scan` reads the folders without a run, and :func:`prepare_scan` writes them
 for runs made elsewhere, such as in a SLURM job array.
+
+**Workers.** The runs are made one after the other, or with ``workers`` several at a time in
+processes of their own, which share the threads of one run.
 
 **Failures.** A run that fails gives NaN and its error in the variable ``failure``, and the scan goes
 on. When every run fails the scan raises.
@@ -45,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 
 from plasma_data._lazy import lazy_module
+from plasma_data._workers import Died, Workers
 from plasma_data.catalog import code_versions
 from plasma_data.run_output import RunOutput
 
@@ -187,6 +191,11 @@ class ScanCode:
     write: Callable[[Any, Path], object] | None = None
 
 
+def _shown(point: Mapping[str, Any], sizes: Mapping[str, int]) -> dict[str, Any]:
+    """Return the values that tell a point from the others: one for each dimension."""
+    return {name: point[name] for name in point if name in sizes} or dict(point)
+
+
 def _describe_point(point: Mapping[str, Any]) -> str:
     """Return the scanned values of a point for a message."""
     text = ", ".join(f"{name}={_text(value)}" for name, value in point.items())
@@ -322,7 +331,7 @@ class _PointFolder:
         """Return the scanned values as the start of the folder's name."""
         parts = [
             f"{name.rsplit('.', 1)[-1]}={_text(value).replace(' ', '')}"
-            for name, value in self._point.items()
+            for name, value in self._shown.items()
         ]
         text = re.sub(r"[^\w.=+-]+", "-", "_".join(parts), flags=re.ASCII)[:60]
         return f"{text}_" if text else ""
@@ -333,6 +342,7 @@ class _PointFolder:
         code: ScanCode,
         setup: Any,
         point: Mapping[str, Any],
+        shown: Mapping[str, Any],
         versions: Mapping[str, Any],
     ) -> None:
         try:
@@ -343,12 +353,13 @@ class _PointFolder:
             )
         except TypeError as error:
             raise TypeError(
-                f"{_describe_point(point)}: {error}, so the scan cannot be kept in a folder"
+                f"{_describe_point(shown)}: {error}, so the scan cannot be kept in a folder"
             ) from error
         self._code, self._point, self._versions = code, point, versions
-        digest = hashlib.sha256(self._setup.encode()).hexdigest()[:12]
-        found = sorted(p for p in root.glob(f"*{digest}") if p.is_dir())
-        self.path = found[0] if found else root / f"{self._label()}{digest}"
+        self._shown = shown
+        self.digest = hashlib.sha256(self._setup.encode()).hexdigest()[:12]
+        found = sorted(p for p in root.glob(f"*{self.digest}") if p.is_dir())
+        self.path = found[0] if found else root / f"{self._label()}{self.digest}"
 
     def _read(self) -> dict[str, Any] | None:
         """Return ``point.json``, or ``None`` for a folder that is new or empty."""
@@ -363,7 +374,7 @@ class _PointFolder:
             stored = record = None
         if record is None or stored != self._setup:
             raise FileExistsError(
-                f"{self.path} is not the folder of the point {_describe_point(self._point)}: "
+                f"{self.path} is not the folder of the point {_describe_point(self._shown)}: "
                 "remove it or give the scan another folder"
             )
         return record
@@ -510,12 +521,21 @@ class _Results:
         self._arrays: dict[int, dict[str, xr.DataArray]] = {}
         self._failures: dict[int, _Failure] = {}
 
+    def check_names(self, names: Iterable[str]) -> None:
+        """Raise for a result that has the name of a parameter or of the failures."""
+        for name in names:
+            if name in {FAILURE, *self._base.coords, *self._sizes}:
+                raise ValueError(
+                    f"the result {name!r} has the name of a scanned parameter or of the "
+                    f"variable {FAILURE!r}: give one of them another name"
+                )
+
     def add(self, number: int, numbers: dict[str, Any], arrays: dict[str, Any]) -> None:
         """Add the results of a point, or raise for a product that does not fit the others."""
-        taken = {FAILURE, *self._base.coords, *self._sizes}
-        for name in [*numbers, *arrays]:
-            if name in taken or (name in numbers and name in arrays):
-                raise ValueError(f"the result {name!r} has the name of something else")
+        self.check_names([*numbers, *arrays])
+        for name in numbers:
+            if name in arrays:
+                raise ValueError(f"{name!r} is a measured number and a product")
         for first, others in self._arrays.items():
             for name, array in arrays.items():
                 problem = _unlike(others[name], array)
@@ -596,6 +616,9 @@ class _Results:
                 f"none of the {len(self._points)} points has a result; the first one: "
                 f"{first.trace or first.error}"
             )
+        # the points can come in any order
+        self._numbers = dict(sorted(self._numbers.items()))
+        self._arrays = dict(sorted(self._arrays.items()))
         ds = self._base.copy()
         names = dict.fromkeys(name for each in self._numbers.values() for name in each)
         for name in names:
@@ -648,58 +671,40 @@ def _folders(
     code: ScanCode,
     setups: Sequence[Any],
     points: Sequence[Mapping[str, Any]],
+    shown: Sequence[Mapping[str, Any]],
     root: Path,
     versions: Mapping[str, Any],
 ) -> list[_PointFolder]:
-    return [
-        _PointFolder(root, code, setup, point, versions)
-        for setup, point in zip(setups, points, strict=True)
+    """Return the folder of each point; points with the same setup have the same one."""
+    places = [
+        _PointFolder(root, code, setup, point, label, versions)
+        for setup, point, label in zip(setups, points, shown, strict=True)
     ]
+    paths: dict[str, Path] = {}
+    for place in places:
+        place.path = paths.setdefault(place.digest, place.path)
+    return places
 
 
-def _scan(
-    scan: ScanLike,
-    code: ScanCode,
-    *,
-    measure: Callable[[Any], Any] | None,
-    products: Products,
-    folder: str | Path | None,
-    comm: Any,
-    progress: Callable[[str], None] | None,
-    runs: bool,
-) -> xr.Dataset:
-    """Run or read every point and collect the results."""
-    if isinstance(products, str):
-        products = [products]
-    if measure is None and not products:
-        raise ValueError(
-            "a scan needs a measure or products, else its runs are for nothing"
-        )
-    setups, points = list(scan), scan.points
-    results = _Results(scan)
-    if runs:
-        _check(code, setups, points)
-    versions = code_versions([code.name])
-    folders = None
-    if folder is not None:
-        folders = _folders(code, setups, points, Path(folder), versions)
+@dataclass(frozen=True)
+class _Reader:
+    """What to keep of an output."""
 
-    def say(number: int, text: str) -> None:
-        line = (
-            f"{number + 1} of {len(points)} ({_describe_point(points[number])}): {text}"
-        )
-        logger.info(line)
-        if progress is not None and _is_root(comm):
-            progress(line)
+    measure: Callable[[Any], Any] | None
+    products: Products
 
-    def read(out: Any, point: Mapping[str, Any]) -> tuple[Any, ...]:
+    def __call__(self, out: Any, point: Mapping[str, Any]) -> tuple[Any, ...]:
         """Return the results of an output, or its failure; a mistake is raised."""
         try:
-            numbers = {} if measure is None else _numbers(measure(out), measure)
+            numbers = (
+                {}
+                if self.measure is None
+                else _numbers(self.measure(out), self.measure)
+            )
             getters = (
-                products.items()
-                if isinstance(products, Mapping)
-                else [(name, lambda o, n=name: _product(o, n)) for name in products]
+                self.products.items()
+                if isinstance(self.products, Mapping)
+                else [(n, lambda o, n=n: _product(o, n)) for n in self.products]
             )
             # a copy, so that the output can be dropped
             arrays = {name: get(out).copy(deep=True) for name, get in getters}
@@ -711,61 +716,208 @@ def _scan(
             return None, None, _Failure.of(error)
         return numbers, arrays, None
 
-    old = 0
-    for number, setup in enumerate(setups):
-        place = None if folders is None else folders[number]
+
+@dataclass(frozen=True)
+class _Job:
+    """The work on one point in a process of its own."""
+
+    code: ScanCode
+    reader: _Reader
+
+    def __call__(
+        self, task: tuple[Any, Path | None, Mapping[str, Any], bool]
+    ) -> tuple[float, _Failure | None, tuple[Any, ...]]:
+        """Return the seconds of a run, its failure and its results."""
+        setup, path, point, kept = task
         started = time.monotonic()
-        status = "new" if place is None else _on_root(place.status, comm)
-        kept = status in ("finished", "old")
-        old += status == "old"
-        out, failure = None, None
-        if kept:
-            assert place is not None
-            path = place.path
-            out, failure = _on_every_rank(
-                lambda setup=setup, path=path: (
-                    code.open(setup, path) if _is_root(comm) else None
-                ),
-                comm,
+        code = self.code
+
+        def output() -> RunOutput:
+            if kept:
+                assert path is not None
+                return code.open(setup, path)
+            return code.run(setup, path)
+
+        out, failure = _on_every_rank(output, None)
+        seconds = time.monotonic() - started
+        try:
+            results = (None, None, None) if failure else self.reader(out, point)
+        finally:
+            out = None
+            gc.collect()
+        return seconds, failure, results
+
+
+class _Scan:
+    """The points of a scan, and the work on them."""
+
+    def __init__(
+        self,
+        scan: ScanLike,
+        code: ScanCode,
+        *,
+        measure: Callable[[Any], Any] | None,
+        products: Products,
+        folder: str | Path | None,
+        progress: Callable[[str], None] | None,
+        runs: bool,
+    ) -> None:
+        if isinstance(products, str):
+            products = [products]
+        if measure is None and not products:
+            raise ValueError(
+                "a scan needs a measure or products, else its runs are for nothing"
             )
-        elif not runs:
-            text = "not started" if status == "new" else status
-            failure = _Failure(text, "")
-        else:
-            if place is not None:
-                _on_root(place.begin, comm)
-            path = None if place is None else place.path
-            out, failure = _on_every_rank(
-                lambda setup=setup, path=path: code.run(setup, path), comm
+        self._code, self._runs, self._progress = code, runs, progress
+        self._setups, points = list(scan), scan.points
+        self._shown = [_shown(point, scan.sizes) for point in points]
+        self._results = _Results(scan)
+        self._results.check_names(products)
+        self._read = _Reader(measure, products)
+        if runs:
+            _check(code, self._setups, self._shown)
+        self._versions = code_versions([code.name])
+        self._folder = folder
+        self._places: list[_PointFolder] | None = None
+        if folder is not None:
+            self._places = _folders(
+                code, self._setups, points, self._shown, Path(folder), self._versions
             )
-            if place is not None:
-                _on_root(lambda place=place, f=failure: place.end(f), comm)
+        self._old = 0
+
+    def _place(self, number: int) -> _PointFolder | None:
+        return None if self._places is None else self._places[number]
+
+    def _say(self, number: int, text: str) -> None:
+        point = _describe_point(self._shown[number])
+        line = f"{number + 1} of {len(self._shown)} ({point}): {text}"
+        logger.info(line)
+        if self._progress is not None:
+            self._progress(line)
+
+    def _keep(self, number: int, results: tuple[Any, ...], text: str) -> None:
+        """Keep the results of a point, or its failure."""
+        numbers, arrays, failure = results
         if failure is None:
-            numbers, arrays, failure = _on_root(
-                lambda out=out, point=points[number]: read(out, point), comm
-            )
-            if failure is None:
-                results.add(number, numbers, arrays)
-        if failure is not None:
-            results.fail(number, failure)
-            say(number, failure.error)
+            self._results.add(number, numbers, arrays)
         else:
-            say(number, "kept" if kept else f"{time.monotonic() - started:.3g} s")
-        out = None
-        gc.collect()  # a simulation and its output often refer to each other
-    if old and _is_root(comm):
-        warnings.warn(
-            f"{old} of {len(points)} points were run by another version of {code.name}; remove "
-            f"their folders in {folder} to run them again",
-            stacklevel=3,
+            self._results.fail(number, failure)
+        self._say(number, text if failure is None else failure.error)
+
+    def one_by_one(self, comm: Any) -> None:
+        """Run or read one point after the other, on every rank of a communicator."""
+        code = self._code
+        if not _is_root(comm):
+            self._progress = None
+        for number, setup in enumerate(self._setups):
+            place = self._place(number)
+            started = time.monotonic()
+            status = "new" if place is None else _on_root(place.status, comm)
+            kept = status in ("finished", "old")
+            self._old += status == "old"
+            out, failure = None, None
+            path = None if place is None else place.path
+            if kept:
+                assert path is not None
+                out, failure = _on_every_rank(
+                    lambda setup=setup, path=path: (
+                        code.open(setup, path) if _is_root(comm) else None
+                    ),
+                    comm,
+                )
+            elif not self._runs:
+                failure = _Failure("not started" if status == "new" else status, "")
+            else:
+                if place is not None:
+                    _on_root(place.begin, comm)
+                out, failure = _on_every_rank(
+                    lambda setup=setup, path=path: code.run(setup, path), comm
+                )
+                if place is not None:
+                    _on_root(lambda place=place, f=failure: place.end(f), comm)
+            results = (None, None, failure)
+            if failure is None:
+                results = _on_root(
+                    lambda out=out, n=number: self._read(out, self._shown[n]), comm
+                )
+            self._keep(
+                number,
+                results,
+                "kept" if kept else f"{time.monotonic() - started:.3g} s",
+            )
+            out = None
+            gc.collect()  # a simulation and its output often refer to each other
+
+    def at_once(self, workers: int) -> None:
+        """Run or read several points at a time, each in a process of its own.
+
+        The folders are looked after here, so that they belong to this process.
+        """
+        waiting = list(range(len(self._setups)))
+        used: dict[int, Path | None] = {}
+        kept: dict[int, bool] = {}
+
+        def next_point() -> int | None:
+            """Return a point whose folder no worker uses: two equal points have the same."""
+            for number in waiting:
+                place = self._place(number)
+                if place is None or place.path not in used.values():
+                    return number
+            return None
+
+        with Workers(workers, _Job(self._code, self._read)) as pool:
+            while waiting or pool.is_working:
+                while pool.has_room and (number := next_point()) is not None:
+                    waiting.remove(number)
+                    place = self._place(number)
+                    status = "new" if place is None else place.status()
+                    kept[number] = status in ("finished", "old")
+                    self._old += status == "old"
+                    if place is not None and not kept[number]:
+                        place.begin()
+                    used[number] = None if place is None else place.path
+                    pool.submit(
+                        number,
+                        (
+                            self._setups[number],
+                            used[number],
+                            self._shown[number],
+                            kept[number],
+                        ),
+                    )
+                for number, success, result in pool.done():
+                    if success:
+                        seconds, failure, results = result
+                    elif isinstance(result, Died):
+                        seconds, failure, results = 0.0, _Failure.of(result), ()
+                    else:
+                        raise result
+                    place = self._place(number)
+                    if place is not None and not kept[number]:
+                        place.end(failure)
+                    del used[number]
+                    self._keep(
+                        number,
+                        (None, None, failure) if failure else results,
+                        "kept" if kept[number] else f"{seconds:.3g} s",
+                    )
+
+    def dataset(self, warn: bool) -> xr.Dataset:
+        """Return the results, with a warning about those of another version."""
+        code = self._code.name
+        if self._old and warn:
+            warnings.warn(
+                f"{self._old} of {len(self._shown)} points were run by another version of "
+                f"{code}; remove their folders in {self._folder} to run them again",
+                stacklevel=3,
+            )
+        ds = self._results.dataset()
+        ds.attrs.update(
+            code=code,
+            code_version=self._versions[code]["version"],
+            git_hash=self._versions[code]["commit"],
         )
-    ds = results.dataset()
-    ds.attrs.update(
-        code=code.name,
-        code_version=versions[code.name]["version"],
-        git_hash=versions[code.name]["commit"],
-    )
-    return ds
+        return ds
 
 
 def run_scan(
@@ -776,12 +928,13 @@ def run_scan(
     products: Products = (),
     folder: str | Path | None = None,
     comm: Any = None,
+    workers: int = 1,
     progress: Callable[[str], None] | None = print,
 ) -> xr.Dataset:
-    """Run every point of a scan, one after the other, and return the results.
+    """Run every point of a scan and return the results.
 
     The output of a point is dropped before the next one starts, so the memory is that of one
-    run and of the results.
+    run (or of one for each worker) and of the results.
 
     Parameters
     ----------
@@ -806,6 +959,13 @@ def run_scan(
         read instead of made again. Default: in memory, without a trace.
     comm : MPI communicator, optional
         The ranks of the runs; every rank calls this function and gets the results. Default: one.
+    workers : int, optional
+        How many points are run at the same time, each in a new process, for many small runs on
+        one machine. The workers share the threads that one run would have (``OMP_NUM_THREADS``,
+        else all cores), and each needs the memory of a run. What the code, ``measure`` and
+        ``products`` use is copied to them: a change they make to a variable stays there. A run
+        that ends its process is the failure of its point alone. Not with several ranks.
+        Default: 1, one after the other in this process.
     progress : callable, optional
         Called with a line for each point, on rank 0. Default: `print`.
 
@@ -818,8 +978,9 @@ def run_scan(
     Raises
     ------
     ValueError
-        If there is nothing to measure, the code cannot run a point, or a product has other
-        dimensions at two points.
+        If there is nothing to measure, the code cannot run a point, a result has the name of a
+        parameter, a product has other dimensions at two points, or there are workers and
+        several ranks.
     FileExistsError
         If the folder of a point has something else in it.
     RuntimeError
@@ -832,16 +993,27 @@ def run_scan(
     >>> len(points), points.sizes
     (6, {'drive': 2, 'seed': 3})
     """
-    return _scan(
+    if workers < 1:
+        raise ValueError(f"a scan needs at least one worker, got {workers}")
+    if workers > 1 and _size(comm) > 1:
+        raise ValueError(
+            f"{workers} workers are for a scan in one process, this one has {_size(comm)} "
+            "MPI ranks: the ranks work on one point together"
+        )
+    work = _Scan(
         scan,
         code,
         measure=measure,
         products=products,
         folder=folder,
-        comm=comm,
         progress=progress,
         runs=True,
     )
+    if workers > 1:
+        work.at_once(workers)
+    else:
+        work.one_by_one(comm)
+    return work.dataset(_is_root(comm))
 
 
 def collect_scan(
@@ -870,16 +1042,17 @@ def collect_scan(
     RuntimeError
         If no point is finished.
     """
-    return _scan(
+    work = _Scan(
         scan,
         code,
         measure=measure,
         products=products,
         folder=folder,
-        comm=comm,
         progress=None,
         runs=False,
     )
+    work.one_by_one(comm)
+    return work.dataset(_is_root(comm))
 
 
 def prepare_scan(scan: ScanLike, code: ScanCode, folder: str | Path) -> list[Path]:
@@ -910,12 +1083,12 @@ def prepare_scan(scan: ScanLike, code: ScanCode, folder: str | Path) -> list[Pat
     FileExistsError
         If the folder of a point has something else in it.
     """
-    setups, points = list(scan), scan.points
+    setups, points = list(scan), [_shown(p, scan.sizes) for p in scan.points]
     if code.write is None:
         raise ValueError(f"{code.name} has no input file for the points of this scan")
     _check(code, setups, points)
     versions = code_versions([code.name])
-    places = _folders(code, setups, points, Path(folder), versions)
+    places = _folders(code, setups, scan.points, points, Path(folder), versions)
     drafts: dict[Path, _PointFolder] = {}  # two equal points are one run
     try:
         for place, setup, point in zip(places, setups, points, strict=True):

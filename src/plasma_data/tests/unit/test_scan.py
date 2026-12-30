@@ -142,7 +142,7 @@ def test_a_zip_and_no_parameter_at_all(decay):
     assert ds.found.dims == ("height",)
     np.testing.assert_allclose(ds.found, ds["rate"])
     assert ds["rate"].attrs == {"units": "Hz"}
-    with pytest.raises(ValueError, match="'rate' has the name of something else"):
+    with pytest.raises(ValueError, match="'rate' has the name of a scanned parameter"):
         quiet(ScanPoints.product({"rate": [1.0]}), decay.code(), measure=rate)
     single = quiet(ScanPoints.product({}), decay.code(), measure=rate)
     assert single["rate"].item() == pytest.approx(1.0)
@@ -545,6 +545,32 @@ def test_products_that_are_not_alike_are_refused(decay):
         quiet(ScanPoints(({},), {"x": 1}, {}), decay.code(), products=["profile"])
 
 
+def test_a_product_with_the_name_of_a_parameter_is_refused_before_a_run(decay):
+    points = ScanPoints.product({"signal": [1.0, 2.0]})
+    for products in (["signal"], {"signal": first}, "failure"):
+        with pytest.raises(ValueError, match="has the name of a scanned parameter"):
+            quiet(points, decay.code(), products=products)
+    assert not decay.ran
+
+
+def test_a_zip_is_told_apart_by_its_dimension(decay, tmp_path):
+    pairs = ScanPoints(
+        ({"height": 1.0, "rate": 2.0}, {"height": 3.0, "rate": 4.0}),
+        {"height": 2},
+        {"height": ("height", [1.0, 3.0]), "rate": ("height", [2.0, 4.0])},
+    )
+    lines = []
+    run_scan(pairs, decay.code(), measure=first, folder=tmp_path, progress=lines.append)
+    assert [line.split(": ")[0] for line in lines] == [
+        "1 of 2 (height=1.0)",
+        "2 of 2 (height=3.0)",
+    ]
+    folders = sorted(tmp_path.iterdir())
+    assert [f.name.rsplit("_", 1)[0] for f in folders] == ["height=1.0", "height=3.0"]
+    record = json.loads((folders[0] / "point.json").read_text())
+    assert record["parameters"] == {"height": "1.0", "rate": "2.0"}
+
+
 def wait_until(condition):
     pause = threading.Event()
     for _ in range(1000):
@@ -674,3 +700,11 @@ def test_a_rank_that_fails_alone_ends_the_others(monkeypatch, capsys):
     scan._meet(comm, "ValueError: broken")  # the other rank never comes
     assert comm.aborted == [1]
     assert "failed on rank 1 alone:\nValueError: broken" in capsys.readouterr().err
+
+
+def test_workers_are_for_one_rank(decay):
+    points = ScanPoints.product({"height": [1.0]})
+    with pytest.raises(ValueError, match="2 workers.*2 MPI ranks"):
+        quiet(points, decay.code(), measure=first, comm=ThreadComm(2), workers=2)
+    with pytest.raises(ValueError, match="at least one worker"):
+        quiet(points, decay.code(), measure=first, workers=0)

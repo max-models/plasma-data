@@ -22,6 +22,8 @@ classifiers = [
 # PyPI rejects direct references (name @ git+...), so only version ranges go here; the
 # max-models packages come from their devel branches through [tool.uv.sources]
 dependencies = [
+  # the functions of a scan, sent to its workers
+  "cloudpickle>=3",
   # the method card of the field-map interpolation
   "methodcard>=0.1.0",
   "numpy",
