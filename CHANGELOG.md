@@ -13,6 +13,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.run_scan`: parameter scans with every code whose output is a `RunOutput`, one run after the other, as an
+  `xarray.Dataset` over the parameters. A `ScanCode` describes the code; the scan is a `plasma_params.Scan` or a
+  `ScanPoints.product` of lists. With a folder a stopped scan goes on, and `collect_scan` reads the runs that are there. A run
+  that fails is NaN with its error.
 - `plasma_data.write_vtk`: gridded datasets as files for ParaView, VisIt and PyVista, without VTK as a dependency. It takes
   the mapped-grid layout, the output format and the patches of a refined mesh of patchwork (`mesh.to_xarray(patch=...)`), on
   straight and mapped domains, at one time or several. Coarse cells below a finer patch are hidden, and angles around a whole
