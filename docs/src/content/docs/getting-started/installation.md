@@ -31,6 +31,7 @@ scope-profiler.
 | Extra  | Installs                                                |
 | ------ | ------------------------------------------------------- |
 | `compression` | SZ3 (`hdf5plugin`), `pcodec` and `h5netcdf`, to write and read compressed files |
+| `live` | rich, for the panel of a run in the terminal (`plasma_data.live`) |
 | `test` | `pytest` and `coverage`                                 |
 | `docs` | the notebook runner, griffe for the API reference, plasma-plots for the figures |
 | `dev`  | formatters and linters, plus the `test` and `docs` extras |

@@ -37,6 +37,8 @@ optional-dependencies.catalog = [ "pandas", "pyarrow" ]
 # plasma_data.compression: SZ3 as an HDF5 filter, the packing of integers and the netCDF engine
 # that shares its HDF5 library with the filter
 optional-dependencies.compression = [ "h5netcdf", "h5py", "hdf5plugin>=5", "pcodec>=0.3" ]
+# plasma_data.live: the live panel of a run in a terminal
+optional-dependencies.live = [ "rich>=13.9" ]
 # plasma_data.openpmd: the markers as openPMD files in HDF5, and ADIOS2 files converted
 optional-dependencies.openpmd = [ "h5py" ]
 optional-dependencies.adios2 = [ "openpmd-api; python_version>='3.11'" ]
@@ -62,6 +64,8 @@ optional-dependencies.docs = [
   "plasma-data[catalog]",
   # the "Compression" example
   "plasma-data[compression]",
+  # the "Live panel" example
+  "plasma-data[live]",
   # the openPMD files of the "Beam markers" example
   "plasma-data[openpmd]",
 ]
@@ -74,7 +78,7 @@ optional-dependencies.test = [
   "pytest-xdist",
   # the tests of plasma_data.vtk read the files with VTK
   "vtk",
-  "plasma-data[analysis,catalog,compression,openpmd]",
+  "plasma-data[analysis,catalog,compression,live,openpmd]",
 ]
 urls.Source = "https://github.com/max-models/plasma-data"
 scripts."plasma-data" = "plasma_data.cli:main"

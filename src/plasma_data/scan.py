@@ -405,7 +405,7 @@ class _PointFolder:
 # The results ----------------------------------------------------------------------------#
 
 
-def _numbers(measured: Any, measure: Callable[[RunOutput], Any]) -> dict[str, Any]:
+def _numbers(measured: Any, measure: Callable[[Any], Any]) -> dict[str, Any]:
     """Return what ``measure`` gave as ``{name: (number, attributes)}``."""
     if not isinstance(measured, Mapping):
         name = getattr(measure, "__name__", "value")
@@ -583,14 +583,14 @@ class _Results:
 # The scan -------------------------------------------------------------------------------#
 
 
-Products = Sequence[str] | Mapping[str, Callable[[RunOutput], "xr.DataArray"]]
+Products = Sequence[str] | Mapping[str, Callable[[Any], "xr.DataArray"]]
 
 
 def _scan(
     scan: ScanLike,
     code: ScanCode,
     *,
-    measure: Callable[[RunOutput], Any] | None,
+    measure: Callable[[Any], Any] | None,
     products: Products,
     folder: str | Path | None,
     comm: Any,
@@ -711,7 +711,7 @@ def run_scan(
     scan: ScanLike,
     code: ScanCode,
     *,
-    measure: Callable[[RunOutput], Any] | None = None,
+    measure: Callable[[Any], Any] | None = None,
     products: Products = (),
     folder: str | Path | None = None,
     comm: Any = None,
@@ -787,7 +787,7 @@ def collect_scan(
     code: ScanCode,
     folder: str | Path,
     *,
-    measure: Callable[[RunOutput], Any] | None = None,
+    measure: Callable[[Any], Any] | None = None,
     products: Products = (),
     comm: Any = None,
 ) -> xr.Dataset:
