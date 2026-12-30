@@ -20,11 +20,13 @@ extra (rich).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 
@@ -47,6 +49,8 @@ WINDOW = 10.0
 #: the most characters of the energy curve
 CURVE = 48
 _BLOCKS = "▁▂▃▄▅▆▇█"
+#: what MPI launchers set in the environment of a rank
+_RANKS = ("OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK")
 _PREFIXES = {-15: "f", -12: "p", -9: "n", -6: "µ", -3: "m", 0: ""}
 
 
@@ -102,9 +106,40 @@ class State:
         return min(1.0, self.time / self.end) if self.end else None
 
 
+def _launcher_has_terminal(process: Path = Path("/proc/self")) -> bool:
+    """Return whether the output of the MPI launcher above this process is a terminal.
+
+    Open MPI gives every rank a terminal of its own, also when ``mpirun`` writes to a file. The
+    launcher is the first process above that has another output than this one. Without ``/proc``
+    or on another node than the launcher it is not found, which counts as no terminal.
+    """
+    try:
+        own = os.readlink(process / "fd/1")
+        while True:
+            # the name in the second field may have spaces and brackets
+            parent = (process / "stat").read_text().rpartition(")")[2].split()[1]
+            process = process.parent / parent
+            output = os.readlink(process / "fd/1")
+            if output != own:
+                return output.startswith(("/dev/pts/", "/dev/tty"))
+    except OSError:
+        return False
+
+
 def can_draw(console: Console | None = None) -> bool:
-    """Return whether the output is a terminal that a panel can be redrawn on."""
-    console = Console() if console is None else console
+    """Return whether the output is a terminal that a panel can be redrawn on.
+
+    Under ``mpirun`` it has to be that of ``mpirun`` too. The ranks can get different answers.
+
+    Parameters
+    ----------
+    console : rich.console.Console, optional
+        The console of the panel; the standard output by default.
+    """
+    if console is None:
+        console = Console()
+        if any(name in os.environ for name in _RANKS) and not _launcher_has_terminal():
+            return False
     return bool(console.is_terminal and not console.is_dumb_terminal)
 
 

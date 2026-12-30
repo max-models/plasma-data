@@ -3,6 +3,8 @@
 import io
 import logging
 import math
+import os
+import shutil
 import subprocess
 import sys
 
@@ -202,6 +204,45 @@ def test_can_draw_only_on_a_terminal(monkeypatch) -> None:
     assert not can_draw(terminal(force_terminal=False))
     monkeypatch.setenv("TERM", "dumb")
     assert not can_draw(terminal())
+
+
+def process(folder, number: int, parent: int, output: str) -> None:
+    """Write what ``/proc`` says of a process."""
+    (folder / str(number) / "fd").mkdir(parents=True)
+    (folder / str(number) / "fd/1").symlink_to(output)
+    (folder / str(number) / "stat").write_text(f"{number} (a) b) S {parent} 1 1")
+
+
+@pytest.mark.parametrize(
+    ("output", "draws"),
+    [("/dev/pts/3", True), ("/tmp/run.log", False), ("pipe:[12]", False)],
+)
+def test_the_output_of_the_launcher_counts(tmp_path, output, draws) -> None:
+    process(tmp_path, 7, 6, "/dev/pts/9")
+    process(tmp_path, 6, 5, "/dev/pts/9")  # e.g. `uv run` between mpirun and the code
+    process(tmp_path, 5, 1, output)
+    assert live._launcher_has_terminal(tmp_path / "7") is draws
+
+
+def test_a_launcher_that_is_not_found_has_no_terminal(tmp_path) -> None:
+    process(tmp_path, 7, 6, "/dev/pts/9")
+    assert not live._launcher_has_terminal(tmp_path / "7")
+
+
+@pytest.mark.skipif(shutil.which("mpirun") is None, reason="needs mpirun")
+def test_mpirun_into_a_file_draws_nothing(tmp_path) -> None:
+    code = "from plasma_data.live import can_draw; print('draws', can_draw())"
+    command = ["mpirun", "--oversubscribe", "-n", "2", sys.executable, "-c", code]
+    with open(tmp_path / "log", "w") as log:
+        subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            timeout=60,
+            check=True,
+            env={**os.environ, "TERM": "xterm"},
+        )
+    assert (tmp_path / "log").read_text().count("draws False") == 2
 
 
 @pytest.mark.parametrize(
