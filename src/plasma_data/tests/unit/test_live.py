@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 
 from plasma_data import live
-from plasma_data.live import Check, LivePanel, State, can_draw
+from plasma_data.live import Check, LivePanel, LiveView, State, can_draw
 
 
 class Run:
@@ -54,6 +54,7 @@ def every_step(monkeypatch):
     """Draw at every step."""
     monkeypatch.setattr(live, "INTERVAL", 0.0)
     monkeypatch.setattr(live, "POINTS", 0.0)
+    monkeypatch.setattr(live, "SHARE", math.inf)
 
 
 def test_import_of_the_package_does_not_load_rich() -> None:
@@ -186,17 +187,59 @@ def test_the_speed_is_that_of_the_last_seconds() -> None:
     for wall in range(30):
         panel._sample(float(wall), State(iteration, 1e-9 * iteration))
         iteration += 7 if wall > 15 else 1000
-    assert panel._speed() == pytest.approx((7.0, 7e-9))
+    assert panel.speed() == pytest.approx((7.0, 7e-9))
 
 
 def test_the_curve_has_a_point_for_each_new_value() -> None:
     panel = LivePanel(lambda: State(0, 0.0), "code", console=terminal())
     for value in (1.0, 1.0, None, 2.0, 2.0, 1.0):
-        panel._point(value)
+        panel._see(State(0, 0.0, field_energy=value))
     assert panel._energy == [1.0, 2.0, 1.0]
     for value in range(5000):
-        panel._point(float(value))
+        panel._see(State(0, 0.0, field_energy=float(value)))
     assert len(panel._energy) <= 16 * live.CURVE
+
+
+class Words(LiveView):
+    """A view that keeps the words of each drawing."""
+
+    def _draw(self) -> None:
+        self.drawn.append((self.state.iteration, self.status, self.left()))
+
+    def _open(self) -> None:
+        self.drawn = []
+        self._draw()
+
+
+def test_another_view_of_a_run(every_step) -> None:
+    run = Run(4)
+    view = Words(run.read, unfinished="paused")
+    for steps, status in [(2, "paused"), (2, "finished")]:
+        with view:
+            for _ in range(steps):
+                run.iteration += 1
+                view.update()
+        assert [status for _, status, _ in view.drawn] == ["running"] * 3 + [status]
+        assert view.drawn[1][2].endswith(" left") and not view.drawn[-1][2]
+    view.update()  # after the end nothing is drawn
+    assert len(view.drawn) == 4
+
+
+def test_slow_drawings_are_made_less_often(monkeypatch) -> None:
+    clock, times = [0.0], []
+    monkeypatch.setattr(live.time, "monotonic", lambda: clock[0])
+
+    class Slow(Words):
+        def _draw(self) -> None:
+            times.append(clock[0])
+            clock[0] += 0.02
+
+    with Slow(Run().read) as view:
+        for _ in range(1000):  # steps of 10 ms
+            clock[0] += 0.01
+            view.update()
+    gaps = np.diff(times[1:-1])  # the first cost is known after the first update
+    assert len(gaps) >= 3 and (gaps >= 0.02 / live.SHARE).all()
 
 
 def test_can_draw_only_on_a_terminal(monkeypatch) -> None:
