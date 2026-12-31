@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `RunOutput.format_names` is gone: a code gives its products the names of the shared format, so `evaluate`, `dataset` and a scan
+  have one name for each.
 - The lines and folder names of a scan show one value for each dimension, not every parameter of a zip. A product with the name of a
   scanned parameter is refused before the first run, and points with the same setup are one run with a folder.
 - `import plasma_data` loads its modules on first use, and `FieldMap` SciPy at the first interpolation.

@@ -16,8 +16,8 @@ run (beamtracer's ``BeamOptics``) have none. Both work with :meth:`evaluate`, :m
 and :meth:`to_netcdf`; the grid products of a steady run become variables without ``t``.
 
 A subclass implements :meth:`~RunOutput.keys` and :meth:`~RunOutput._read`, and may override
-:attr:`~RunOutput.attrs` (frame, species, masses, charges, provenance), the renames
-:attr:`~RunOutput.format_names` and :attr:`~RunOutput.format_units`, and
+:attr:`~RunOutput.attrs` (frame, species, masses, charges, provenance), the unit spellings
+:attr:`~RunOutput.format_units`, and
 :meth:`~RunOutput._format_samples` (its marker snapshots) for :meth:`~RunOutput.dataset`.
 """
 
@@ -50,9 +50,6 @@ class RunOutput(ABC):
     those return, whether time-dependent or not.
     """
 
-    #: the products whose names differ in the shared output format (``number_density`` ->
-    #: ``density``)
-    format_names: ClassVar[Mapping[str, str]] = {}
     #: unit spellings that the format writes differently (``m^-3`` -> ``1/m^3``)
     format_units: ClassVar[Mapping[str, str]] = {}
 
@@ -169,7 +166,7 @@ class RunOutput(ABC):
         if units is None or not set(array.dims) <= {"t", *FORMAT_DIMS}:
             return None
         order = [dim for dim in ("t", *FORMAT_DIMS) if dim in array.dims]
-        array = array.transpose(*order).rename(self.format_names.get(name, name))
+        array = array.transpose(*order).rename(name)
         array.attrs = {**array.attrs, "units": self.format_units.get(units, units)}
         return array
 
@@ -178,7 +175,7 @@ class RunOutput(ABC):
     ) -> xr.Dataset:
         """Return the run's grid products and marker snapshots in the shared format.
 
-        The products on the grid (renamed by :attr:`format_names`) and the scalar
+        The products on the grid and the scalar
         products with units become variables over ``(t, species, x, y, z)``, without
         ``t`` when the run is steady; the other products (per surface, per column,
         ...) are left out. With ``samples``

@@ -487,12 +487,9 @@ def test_products_with_the_same_times_keep_them(decay):
     assert "signal" in quiet(points, decay.code(), products="signal")
 
 
-def test_a_product_by_the_name_of_the_shared_format(decay, monkeypatch):
-    monkeypatch.setattr(DecayOutput, "format_names", {"profile": "potential"})
+def test_an_unknown_product_names_those_of_the_run(decay):
     points = ScanPoints.product({"height": [1.0, 2.0]})
-    ds = quiet(points, decay.code(), products=["profile", "potential"])
-    np.testing.assert_array_equal(ds.potential, ds.profile)
-    with pytest.raises(KeyError, match="nothing.*potential.*profile"):
+    with pytest.raises(KeyError, match="nothing.*profile"):
         quiet(points, decay.code(), products=["nothing"])
 
 

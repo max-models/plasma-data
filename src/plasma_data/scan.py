@@ -283,15 +283,10 @@ def _on_root(action: Callable[[], Any], comm: Any) -> Any:
 
 
 def _product(out: RunOutput, name: str) -> xr.DataArray:
-    """Return a product by the code's name or by the one of the shared format."""
-    own = list(out.keys())
-    if name in own:
-        return out.evaluate(name)
-    shared = out.dataset(samples=False)
-    if name in shared:
-        return shared[name]
-    names = sorted({*own, *map(str, shared.data_vars)})
-    raise KeyError(f"no product {name!r}; the run has {names}")
+    """Return a product of a run, or say which it has."""
+    if name not in out.keys():
+        raise KeyError(f"no product {name!r}; the run has {sorted(out.keys())}")
+    return out.evaluate(name)
 
 
 # The folders ----------------------------------------------------------------------------#
@@ -948,8 +943,8 @@ def run_scan(
         raises what a mistake raises (`AttributeError`, `ImportError`, `KeyError`, `NameError`,
         `TypeError`), the scan stops; another error is recorded as that of the point.
     products : sequence of str or mapping of str to callable, optional
-        Whole arrays to stack over the scan: names of products, the code's own or those of the
-        shared format, or functions of the output by the names of their results. Nothing is
+        Whole arrays to stack over the scan: names of products, or functions of the
+        output by the names of their results. Nothing is
         interpolated: where the runs have different times the dimension is ``record`` and ``t``
         has the times of each run, filled with NaN after a shorter one, and a grid that differs
         is treated alike (``x_index``). A product with other times than the one before keeps

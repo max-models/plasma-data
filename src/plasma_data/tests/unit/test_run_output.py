@@ -18,7 +18,6 @@ X = np.linspace(0.0, 1.0, 5)
 class MemoryOutput(RunOutput):
     """A run of two records kept in arrays: what a code's subclass looks like."""
 
-    format_names = {"number_density": "density"}
     format_units = {"m^-3": "1/m^3"}
 
     def __init__(self, samples: bool = True) -> None:
@@ -27,7 +26,7 @@ class MemoryOutput(RunOutput):
             "potential": xr.DataArray(
                 np.outer(TIMES, X), dims=("t", "x"), coords={**t, "x": X}
             ).assign_attrs(units="V"),
-            "number_density": xr.DataArray(
+            "density": xr.DataArray(
                 np.ones((3, 2, 5)),
                 dims=("t", "species", "x"),
                 coords={**t, "species": ["e-", "H+"], "x": X},
@@ -74,7 +73,7 @@ def test_evaluate_selects_records_and_points() -> None:
     assert out.evaluate("potential", t=1.1e-9).t == pytest.approx(1e-9)
     assert out.evaluate("potential", t=[0, 2]).sizes["t"] == 2
     assert out.evaluate("potential", t=slice(1, None)).sizes["t"] == 2
-    density = out.evaluate("number_density", species="H+", x=[0.1, 0.3])
+    density = out.evaluate("density", species="H+", x=[0.1, 0.3])
     assert density.dims == ("t", "x")
     with pytest.raises(TypeError, match="index, a slice"):
         out.evaluate("potential", t=True)
@@ -129,8 +128,6 @@ def test_a_minimal_subclass_has_no_attrs_or_samples() -> None:
 class SteadyOutput(RunOutput):
     """A steady run (no ``t``): the products of a beam code."""
 
-    format_names = {"charge": "charge_density"}
-
     def __init__(self) -> None:
         x = np.linspace(0.0, 1.0, 5)
         y = np.linspace(0.0, 0.5, 3)
@@ -138,7 +135,7 @@ class SteadyOutput(RunOutput):
             "potential": xr.DataArray(
                 np.outer(x, np.ones_like(y)), dims=("x", "y"), coords={"x": x, "y": y}
             ).assign_attrs(units="V"),
-            "charge": xr.DataArray(
+            "charge_density": xr.DataArray(
                 np.ones((5, 3)), dims=("x", "y"), coords={"x": x, "y": y}
             ).assign_attrs(units="C/m^3"),
             "current": xr.DataArray(2.5).assign_attrs(units="A"),
