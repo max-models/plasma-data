@@ -10,6 +10,7 @@ this base class gives every code the same reading interface on top::
     out.scalars                         # every scalar product
     ds = out.dataset()                  # the run in the shared output format
     out.to_netcdf("run.nc")
+    out.plot("potential", t=0)          # its figures, with plasma-plots
 
 Products of a time-dependent run have a leading ``t`` dimension; the products of a steady
 run (beamtracer's ``BeamOptics``) have none. Both work with :meth:`evaluate`, :meth:`dataset`
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -42,6 +43,7 @@ from plasma_data.output import AXES, FORMAT, write
 
 if TYPE_CHECKING:
     import xarray as xr
+    from plasma_plots.run_plots import RunPlots
 else:
     xr = lazy_module("xarray")
 
@@ -164,6 +166,34 @@ class RunOutput(ABC):
         arrays = [self._read(name) for name in self.keys()]
         scalars = [array for array in arrays if array.dims in ((), ("t",))]
         return xr.merge(scalars, join="outer", combine_attrs="drop")
+
+    @property
+    def plot(self) -> RunPlots:
+        """Return the figures of the run, drawn by plasma-plots.
+
+        ``out.plot`` lists the products and their figures, ``out.plot("potential", t=0)`` draws
+        one and ``out.plot.save_all("figures")`` draws all. What a code adds of its own comes
+        from :meth:`plot_overlays` and :meth:`plot_extras`.
+        """
+        try:
+            from plasma_plots.run_plots import RunPlots
+        except ImportError as error:
+            raise ImportError(
+                "the figures of a run need plasma-plots: uv pip install plasma-plots"
+            ) from error
+        return RunPlots(self)
+
+    def plot_overlays(self, array: xr.DataArray) -> dict[str, Any]:
+        """Return what the code draws over a map of ``array``, as the ``overlays`` of plasma-plots.
+
+        ``array`` is the product with the dims that the map or the movie has left. A code with
+        electrodes or walls returns them as ``{"geometry": shapes}``.
+        """
+        return {}
+
+    def plot_extras(self) -> dict[str, Callable[[], Any]]:
+        """Return the code's own figures of the run, by name; each function draws one."""
+        return {}
 
     # The shared output format ---------------------------------------------#
 

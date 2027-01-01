@@ -17,6 +17,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `RunOutput.plot`: the figures of a run of any code, drawn by plasma-plots. `out.plot` lists them, `out.plot("potential", t=0)` draws
+  one. A code adds its electrodes and its own figures with `plot_overlays` and `plot_extras`.
 - `plasma_data.open_run(path)` opens the folder of a run with the `RunOutput` of the code that wrote it. A code takes part with an
   entry point in the group `plasma_data.runs`.
 - `plasma_data.command` (the `command` extra): what the commands of the codes that run a YAML file share. Settings of the file as
