@@ -1,8 +1,8 @@
-"""What the commands of the codes share: ``sapic case.yaml``, ``picnic case.yaml``.
+"""What the commands of the codes share: ``sapic run case.yaml``, ``picnic run case.yaml``.
 
 A command runs a YAML file, and its flags change any setting of the file by its place::
 
-    mpirun -n 4 sapic case.yaml --timing.dt "0.05 ns" --species.e-.temperature "5 eV"
+    mpirun -n 4 sapic run case.yaml --timing.dt "0.05 ns" --species.e-.temperature "5 eV"
 
 :func:`split_settings` takes these flags out of the arguments, :func:`seconds` reads a time limit,
 :func:`differences` says what a restart changes, :func:`stop_signals` collects the signals of a

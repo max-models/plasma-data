@@ -53,7 +53,7 @@ names, dims and units:
   time left and a curve of the field energy, drawn in the terminal by any code that says how to
   read them;
 - **the parts of a run command** (`plasma_data.command`, with the `command` extra): settings of a
-  YAML file as flags, time limits, stop signals and progress lines, for `sapic case.yaml` and its
+  YAML file as flags, time limits, stop signals and progress lines, for `sapic run case.yaml` and its
   like;
 - **a run catalogue** (`plasma_data.catalog`, with the `catalog` extra): one JSON record per
   simulation run in git (parameters, code commits, files and checksums, key numbers), a
