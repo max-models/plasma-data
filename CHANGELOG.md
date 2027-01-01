@@ -17,6 +17,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `plasma_data.open_run(path)` opens the folder of a run with the `RunOutput` of the code that wrote it. A code takes part with an
+  entry point in the group `plasma_data.runs`.
+- `plasma_data.command` (the `command` extra): what the commands of the codes that run a YAML file share. Settings of the file as
+  flags (`--timing.dt "0.05 ns"`), time limits such as `23h30m`, the signals that stop a run, the settings that a restart changes
+  and the lines about the progress.
 - `run_scan(..., workers=4)`: several points of a scan at the same time, each in a process of its own. The workers share the
   threads of one run, and a run that ends its process is the failure of its point alone.
 - `plasma_data.prepare_scan`: a folder with an input file for every point of a scan, for runs in a SLURM job array (`RunSet` of

@@ -8,7 +8,7 @@
   appended in blocks while a run goes;
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
-  every code;
+  every code, and :func:`~plasma_data.run_output.open_run`, which opens the folder of a run again;
 - :mod:`plasma_data.scan`: parameter scans with any of these codes, one run at a time or several,
   as one Dataset over the parameters (:func:`~plasma_data.scan.run_scan`);
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as
@@ -38,6 +38,8 @@
   frames), imported by submodule;
 - :mod:`plasma_data.live`: the panel that a run draws in a terminal
   (:class:`~plasma_data.live.LivePanel`), imported as a submodule;
+- :mod:`plasma_data.command`: what the commands that run a YAML file share (settings as flags,
+  time limits, stop signals, progress lines), imported as a submodule;
 - :mod:`plasma_data.catalog`: a catalogue of simulation runs (records in git, files in a
   bucket read with rclone and a local mirror), imported as a submodule.
 """
@@ -106,7 +108,7 @@ if TYPE_CHECKING:
         write,
     )
     from plasma_data.polarfeec import from_polarfeec, is_polarfeec
-    from plasma_data.run_output import RunOutput
+    from plasma_data.run_output import RunOutput, open_run
     from plasma_data.scan import (
         ScanCode,
         ScanPoints,
@@ -150,6 +152,7 @@ _MODULES = {
     "is_struphy": "plasma_data.struphy",
     "marker_samples": "plasma_data.output",
     "moment_units": "plasma_data.output",
+    "open_run": "plasma_data.run_output",
     "parse_frame_axes": "plasma_data.output",
     "provenance": "plasma_data.output",
     "read": "plasma_data.output",
@@ -209,6 +212,7 @@ __all__ = [
     "marker_mass",
     "marker_samples",
     "moment_units",
+    "open_run",
     "parse_frame_axes",
     "provenance",
     "read",

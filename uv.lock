@@ -3296,6 +3296,10 @@ catalog = [
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+command = [
+    { name = "pyyaml" },
+    { name = "rich" },
+]
 compression = [
     { name = "h5netcdf" },
     { name = "h5py" },
@@ -3329,6 +3333,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
+    { name = "pyyaml" },
     { name = "rich" },
     { name = "ruff" },
     { name = "slurm-script-generator" },
@@ -3376,6 +3381,7 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
+    { name = "pyyaml" },
     { name = "rich" },
     { name = "slurm-script-generator" },
     { name = "vtk" },
@@ -3403,10 +3409,11 @@ requires-dist = [
     { name = "pandas", marker = "extra == 'catalog'" },
     { name = "pandas", marker = "extra == 'docs'" },
     { name = "pcodec", marker = "extra == 'compression'", specifier = ">=0.3" },
+    { name = "plasma-data", extras = ["analysis", "catalog", "command", "compression", "live", "openpmd"], marker = "extra == 'test'" },
     { name = "plasma-data", extras = ["analysis", "catalog", "compression", "docs", "test"], marker = "extra == 'dev'" },
-    { name = "plasma-data", extras = ["analysis", "catalog", "compression", "live", "openpmd"], marker = "extra == 'test'" },
     { name = "plasma-data", extras = ["catalog"], marker = "extra == 'docs'" },
     { name = "plasma-data", extras = ["compression"], marker = "extra == 'docs'" },
+    { name = "plasma-data", extras = ["live"], marker = "extra == 'command'" },
     { name = "plasma-data", extras = ["live"], marker = "extra == 'docs'" },
     { name = "plasma-data", extras = ["openpmd"], marker = "extra == 'docs'" },
     { name = "plasma-plots", marker = "extra == 'analysis'", git = "https://github.com/max-models/plasma-plots?branch=devel" },
@@ -3418,6 +3425,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-cov", marker = "extra == 'test'" },
     { name = "pytest-xdist", marker = "extra == 'test'" },
+    { name = "pyyaml", marker = "extra == 'command'" },
     { name = "rich", marker = "extra == 'live'", specifier = ">=13.9" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scipy" },
@@ -3427,7 +3435,7 @@ requires-dist = [
     { name = "vtk", marker = "extra == 'test'" },
     { name = "xarray" },
 ]
-provides-extras = ["analysis", "catalog", "compression", "live", "openpmd", "adios2", "dev", "docs", "test"]
+provides-extras = ["analysis", "catalog", "compression", "live", "command", "openpmd", "adios2", "dev", "docs", "test"]
 
 [[package]]
 name = "plasma-plots"

@@ -176,3 +176,44 @@ def test_a_steady_run_has_no_time_dimension(tmp_path: Path) -> None:
     assert ds.potential.dims == ("x", "y")
     path = out.to_netcdf(tmp_path / "steady.nc")
     assert validate(read(path)) == []
+
+
+class Installed:
+    """The entry point of a code."""
+
+    name = "mycode"
+
+    def load(self):
+        return lambda folder: (folder, MemoryOutput())
+
+
+@pytest.fixture
+def codes(monkeypatch):
+    def entry_points(group):
+        assert group == "plasma_data.runs"
+        return [Installed()]
+
+    monkeypatch.setattr("plasma_data.run_output.entry_points", entry_points)
+
+
+def test_a_folder_is_opened_by_its_code(tmp_path, codes):
+    (tmp_path / "run.json").write_text('{"code": "mycode"}')
+    folder, out = plasma_data.open_run(str(tmp_path))
+    assert folder == tmp_path
+    assert "potential" in out.keys()
+
+
+@pytest.mark.parametrize(
+    ("text", "error", "message"),
+    [
+        (None, FileNotFoundError, "not the folder of a run"),
+        ("{}", ValueError, "does not name the code"),
+        ("[1]", ValueError, "does not name the code"),
+        ('{"code": "other"}', ModuleNotFoundError, "a run of other.*can: mycode"),
+    ],
+)
+def test_a_folder_that_cannot_be_opened(tmp_path, codes, text, error, message):
+    if text is not None:
+        (tmp_path / "run.json").write_text(text)
+    with pytest.raises(error, match=message):
+        plasma_data.open_run(tmp_path)
