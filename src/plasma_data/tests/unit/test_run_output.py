@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -217,3 +218,30 @@ def test_a_folder_that_cannot_be_opened(tmp_path, codes, text, error, message):
         (tmp_path / "run.json").write_text(text)
     with pytest.raises(error, match=message):
         plasma_data.open_run(tmp_path)
+
+
+def test_a_run_lists_and_draws_its_products(tmp_path):
+    pytest.importorskip("plasma_plots.run_plots")
+    out = MemoryOutput()
+    assert "density" in repr(out.plot)
+    (file,) = out.plot.save("density", tmp_path / "density.png")
+    assert Path(file).exists()
+
+
+def test_a_run_without_plasma_plots_says_what_is_missing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "plasma_plots.run_plots", None)
+    with pytest.raises(ImportError, match="uv pip install plasma-plots"):
+        _ = MemoryOutput().plot
+
+
+def test_a_code_adds_to_the_figures(tmp_path):
+    pytest.importorskip("plasma_plots.run_plots")
+
+    class Known(MemoryOutput):
+        def plot_extras(self):
+            return {"matrix": lambda: self.plot("energy")}
+
+    out = Known()
+    assert out.plot_overlays(out.evaluate("potential")) == {}
+    assert out.plot.names()[-1] == "matrix"
+    assert out.plot.save("matrix", tmp_path / "m.png")
