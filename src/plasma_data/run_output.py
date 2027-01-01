@@ -15,6 +15,10 @@ Products of a time-dependent run have a leading ``t`` dimension; the products of
 run (beamtracer's ``BeamOptics``) have none. Both work with :meth:`evaluate`, :meth:`dataset`
 and :meth:`to_netcdf`; the grid products of a steady run become variables without ``t``.
 
+Later, :func:`open_run` opens the folder of a run of any code again::
+
+    out = plasma_data.open_run("runs/a")
+
 A subclass implements :meth:`~RunOutput.keys` and :meth:`~RunOutput._read`, and may override
 :attr:`~RunOutput.attrs` (frame, species, masses, charges, provenance), the unit spellings
 :attr:`~RunOutput.format_units`, and
@@ -23,8 +27,10 @@ A subclass implements :meth:`~RunOutput.keys` and :meth:`~RunOutput._read`, and 
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -41,6 +47,12 @@ else:
 
 #: the dims a variable of the format has after ``t``
 FORMAT_DIMS = ("species", *AXES, "rho", "energy", "pitch")
+
+
+#: the entry points with which an installed code says how to open its run folders
+RUNS = "plasma_data.runs"
+#: the file of a run folder that names the ``code`` which wrote it
+RUN_FILE = "run.json"
 
 
 class RunOutput(ABC):
@@ -262,3 +274,55 @@ class RunOutput(ABC):
     def __repr__(self) -> str:
         """Return the class and the available products."""
         return f"{type(self).__name__}(products={list(self.keys())})"
+
+
+def open_run(path: str | Path) -> RunOutput:
+    """Open the folder of a run, whichever code wrote it.
+
+    The folder's ``run.json`` names the code. A code takes part with an entry point of that name
+    in the group ``plasma_data.runs``, a callable from the folder to its :class:`RunOutput`::
+
+        [project.entry-points."plasma_data.runs"]
+        picnic = "picnic.post_processing.output:Output"
+
+    Parameters
+    ----------
+    path : str or Path
+        The folder.
+
+    Returns
+    -------
+    RunOutput
+        The output of the code, as its own ``run()`` returns it.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the folder has no ``run.json``.
+    ValueError
+        If that file does not name a code.
+    ModuleNotFoundError
+        If the code is not installed, or has no such entry point.
+
+    Examples
+    --------
+    >>> out = plasma_data.open_run("runs/a")  # doctest: +SKIP
+    >>> out.evaluate("potential", t=-1)  # doctest: +SKIP
+    """
+    folder = Path(path)
+    try:
+        info = json.loads((folder / RUN_FILE).read_text())
+    except (FileNotFoundError, NotADirectoryError):
+        raise FileNotFoundError(
+            f"{folder} is not the folder of a run: it has no {RUN_FILE}"
+        ) from None
+    code = info.get("code") if isinstance(info, dict) else None
+    if not code:
+        raise ValueError(f"{folder / RUN_FILE} does not name the code of the run")
+    found = {each.name: each for each in entry_points(group=RUNS)}
+    if code not in found:
+        raise ModuleNotFoundError(
+            f"{folder} is a run of {code}, which is not installed here or cannot open "
+            f"folders (installed codes that can: {', '.join(sorted(found)) or 'none'})"
+        )
+    return found[code].load()(folder)
