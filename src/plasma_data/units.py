@@ -37,7 +37,11 @@ __all__ = [
 ]
 
 #: the units of coordinates that carry none
-_DEFAULT_UNITS = {"t": "s", **dict.fromkeys(AXES, "m")}
+_DEFAULT_UNITS = {
+    "t": "s",
+    **dict.fromkeys(AXES, "m"),
+    **{f"v{axis}": "m/s" for axis in AXES},
+}
 #: numbers in the attributes of a variable that are in its units
 _IN_UNITS = ("compression_error", "period")
 

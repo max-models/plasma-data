@@ -179,6 +179,11 @@ def test_impossible_conversions(array: xr.DataArray, unit: str, message: str) ->
         array.unit.to(unit)
 
 
+def test_bins_of_velocity_without_units_are_in_metres_per_second() -> None:
+    binned = xr.DataArray([1.0, 2.0], {"vx": [1e3, 2e3]}, ("vx",))
+    assert list(binned.unit.to(vx="km/s").vx) == pytest.approx([1.0, 2.0])
+
+
 def test_unknown_coordinate(out: Run) -> None:
     with pytest.raises(ValueError, match=r"no coordinate \['y'\]"):
         out.evaluate("potential").unit.to(y="cm")
