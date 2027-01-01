@@ -89,6 +89,7 @@ def test_evaluate_selects_records_and_points() -> None:
 def test_scalars_and_repr() -> None:
     out = MemoryOutput()
     assert set(out.scalars.data_vars) == {"count", "energy"}
+    assert out.scalars.energy.attrs["units"] == "J"
     assert repr(out).startswith("MemoryOutput(products=['count'")
 
 

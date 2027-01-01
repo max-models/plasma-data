@@ -17,6 +17,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Units when a run is read (the `units` extra, `plasma_data.units`): `out.evaluate("potential", t="20 ns", x="0.5 cm")` takes strings
+  and astropy quantities, `t=slice("5 ns", "10 ns")` the records between two times. Results have the accessor `unit`:
+  `phi.unit.to("kV", x="cm", t="ns")`, `markers.unit.to(vx="km/s")` and `phi.unit.quantity`. Plain arrays in SI stay the default.
+  `RunOutput.scalars` keeps the units of its products.
 - `RunOutput.plot`: the figures of a run of any code, drawn by plasma-plots. `out.plot` lists them, `out.plot("potential", t=0)` draws
   one. A code adds its electrodes and its own figures with `plot_overlays` and `plot_extras`.
 - `plasma_data.open_run(path)` opens the folder of a run with the `RunOutput` of the code that wrote it. A code takes part with an

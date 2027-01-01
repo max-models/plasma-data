@@ -9,6 +9,8 @@
 - :mod:`plasma_data.run_output`: :class:`~plasma_data.run_output.RunOutput`, the output a code's run
   returns (``evaluate``, ``scalars``, ``dataset``, ``to_netcdf``), read the same way from
   every code, and :func:`~plasma_data.run_output.open_run`, which opens the folder of a run again;
+- :mod:`plasma_data.units`: times and lengths with their unit when a run is read (``t="20 ns"``),
+  and the accessor ``unit`` that gives a result in another one (the ``units`` extra);
 - :mod:`plasma_data.scan`: parameter scans with any of these codes, one run at a time or several,
   as one Dataset over the parameters (:func:`~plasma_data.scan.run_scan`);
 - :mod:`plasma_data.mapped_grid`: fields and markers on structured mapped grids such as

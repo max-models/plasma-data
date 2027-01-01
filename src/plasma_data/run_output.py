@@ -7,6 +7,7 @@ this base class gives every code the same reading interface on top::
     out = sim.run()
     out.keys()                          # the products
     phi = out.evaluate("potential", t=-1, x=0.5)
+    phi = out.evaluate("potential", t="20 ns").unit.to("kV", x="cm")
     out.scalars                         # every scalar product
     ds = out.dataset()                  # the run in the shared output format
     out.to_netcdf("run.nc")
@@ -30,7 +31,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -101,13 +102,18 @@ class RunOutput(ABC):
         self,
         array: xr.DataArray,
         name: str,
-        t: float | slice | Sequence[int] | None,
+        t: Any,
         coordinates: Mapping[str, Any],
     ) -> xr.DataArray:
         """Select records by ``t`` and points along the other dims."""
+        # also registers the accessor ``unit`` of the result
+        from plasma_data.units import convert_point, select_records
+
         if t is not None:
             if "t" not in array.dims:
                 raise ValueError(f"{name!r} is steady and has no 't' dimension")
+            times = array["t"]
+            t = select_records(t, times, times.attrs.get("units", "s"))
             if isinstance(t, (bool, np.bool_)):
                 raise TypeError("t must be an index, a slice, a list or a time")
             if isinstance(t, (int, np.integer, slice)):
@@ -128,7 +134,10 @@ class RunOutput(ABC):
                     f"{array.dims}"
                 )
             coordinate = array.coords.get(dim)
-            numeric = coordinate is not None and coordinate.dtype.kind in "fiu"
+            numeric = False
+            if coordinate is not None and coordinate.dtype.kind in "fiu":
+                numeric = True
+                value = convert_point(value, coordinate, dim)
             is_number = (
                 not isinstance(value, str) and np.asarray(value).dtype.kind in "fiu"
             )
@@ -145,7 +154,7 @@ class RunOutput(ABC):
     def evaluate(
         self,
         name: str,
-        t: float | slice | Sequence[int] | None = None,
+        t: Any = None,
         **coordinates: Any,
     ) -> xr.DataArray:
         """Return the product ``name`` as an ``xarray.DataArray``.
@@ -157,15 +166,23 @@ class RunOutput(ABC):
         label (``species="electrons"``) is selected exactly, numbers on a
         coordinate axis (``x=0.5``, ``x=np.linspace(...)``) are interpolated
         linearly.
+
+        A time or a place may have its unit, as a string or an astropy Quantity:
+        ``t="20 ns"`` is the nearest record, ``t=[5, 10] * u.ns`` the nearest of each,
+        ``t=slice("5 ns", "10 ns")`` the records between, and ``x="0.5 cm"`` is
+        interpolated like the number. The accessor ``unit`` of the result converts it:
+        ``out.evaluate("potential").unit.to("kV", x="cm")`` (:mod:`plasma_data.units`).
         """
         return self._select(self._read(name), name, t, coordinates)
 
     @property
     def scalars(self) -> xr.Dataset:
         """Return every scalar product (dims ``("t",)`` or none) as one Dataset."""
+        import plasma_data.units  # noqa: F401  # the accessor ``unit`` of the result
+
         arrays = [self._read(name) for name in self.keys()]
         scalars = [array for array in arrays if array.dims in ((), ("t",))]
-        return xr.merge(scalars, join="outer", combine_attrs="drop")
+        return xr.merge(scalars, join="outer", combine_attrs="drop_conflicts")
 
     @property
     def plot(self) -> RunPlots:
@@ -238,6 +255,8 @@ class RunOutput(ABC):
         xarray.Dataset
             The run in the shared output format.
         """
+        import plasma_data.units  # noqa: F401  # the accessor ``unit`` of the result
+
         variables = [self._format_variable(name) for name in self.keys()]
         ds = xr.merge(
             [variable for variable in variables if variable is not None],
